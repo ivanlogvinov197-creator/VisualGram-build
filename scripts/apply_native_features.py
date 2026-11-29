@@ -126,7 +126,7 @@ def apply(root, project):
             }
             return combineLatest(''')
     replace(collectible, '        case let .username(username):\n            return combineLatest(', '''        case let .username(username):
-            if let local = VisualGramLocalAppearance.shared.localUsername(accountId: context.account.peerId, peerId: peerId, name: username) {
+            if let local = VisualGramLocalAppearance.shared.localUsername(accountId: context.account.peerId, peerId: peerId, name: username), local.tonAmount > 0 || local.usdAmount > 0 {
                 return context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
                 |> map { peer -> CollectibleItemInfoScreenInitialData? in
                     return InitialData(peer: VisualGramLocalAppearance.shared.displayPeer(peer, accountId: context.account.peerId), subject: .username(ResolvedSubject.Username(username: username, info: local.collectibleInfo)))
@@ -353,6 +353,10 @@ private func visualGramGiftHasPremium(context: AccountContext) -> Bool {
     apply_profile_v2(root, project)
     from apply_native_nft_selection import apply_nft_selection
     apply_nft_selection(root)
+    from apply_native_privacy import apply_privacy
+    apply_privacy(root)
+    from apply_native_statistics import apply_statistics
+    apply_statistics(root)
 
 
 if __name__ == "__main__":

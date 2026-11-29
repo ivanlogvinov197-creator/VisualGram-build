@@ -109,12 +109,34 @@ def apply_duckgram(root):
         VisualGramActivation.shared.start(vendorIdentifier: UIDevice.current.identifierForVendor?.uuidString, isForeground: UIApplication.shared.applicationState != .background, activeNotification: UIApplication.didBecomeActiveNotification, backgroundNotification: UIApplication.didEnterBackgroundNotification)
         Queue.mainQueue().async { [weak self] in
             let defaults = UserDefaults.standard
-            guard !defaults.bool(forKey: Self.duckGramMenuTipSeenKey),
+            guard (!defaults.bool(forKey: Self.duckGramMenuTipSeenKey) || !defaults.bool(forKey: "DuckGram.welcome.v2")),
                   let self, self.presentedViewController == nil,
                   UIApplication.shared.applicationState != .background,
                   let tabs = self.rootTabController, self.topViewController === tabs,
                   tabs.viewIfLoaded?.window != nil, let chats = self.chatListController,
                   let frame = tabs.frameForControllerTab(controller: chats), !frame.isEmpty else { return }
+            if !defaults.bool(forKey: "DuckGram.welcome.v2") {
+                let theme = AlertControllerTheme(presentationData: self.presentationData)
+                var dismissWelcome: (() -> Void)?
+                let welcome = textAlertController(theme: theme,
+                    title: NSAttributedString(string: "Добро пожаловать в DuckGram", font: Font.semibold(17), textColor: theme.primaryColor),
+                    text: NSAttributedString(string: "Владелец — @litlduck.\nМеню — три быстрых нажатия на «Чаты».\nПробный доступ — 1 день.", font: Font.regular(14), textColor: theme.primaryColor),
+                    actions: [TextAlertAction(type: .defaultAction, title: "Понятно", action: {
+                        dismissWelcome?()
+                    })], dismissOnOutsideTap: false)
+                let readyAt = CACurrentMediaTime() + 3.0
+                dismissWelcome = { [weak welcomeController = welcome] in
+                    guard CACurrentMediaTime() >= readyAt else { return }
+                    defaults.set(true, forKey: "DuckGram.welcome.v2")
+                    welcomeController?.dismissAnimated()
+                }
+                welcome.view.isUserInteractionEnabled = false
+                self.present(welcome, in: .window(.root))
+                Queue.mainQueue().after(3.0) { [weak welcomeController = welcome] in
+                    welcomeController?.view.isUserInteractionEnabled = true
+                }
+                return
+            }
             let anchor = CGRect(x: frame.midX, y: frame.minY - 8.0, width: 0.0, height: 0.0)
             let chatsTitle = self.presentationData.strings.DialogList_Title
             let tip = TooltipScreen(
@@ -129,7 +151,6 @@ def apply_duckgram(root):
                 }
             )
             self.duckGramMenuTip = tip
-            defaults.set(true, forKey: Self.duckGramMenuTipSeenKey)
             tabs.present(tip, in: .current)
         }
     }
@@ -174,10 +195,60 @@ def apply_duckgram(root):
     with core.open('a', encoding='utf-8') as output:
         output.write('''
 public func duckGramUpgradeAttributes(account: Account, giftId: Int64) -> Signal<[StarGift.UniqueGift.Attribute]?, NoError> {
-    return _internal_getStarGiftUpgradeAttributes(account: account, giftId: giftId)
+    return _internal_getStarGiftUpgradeAttributes(account: account, giftId: giftId, refreshTimeout: 12.0)
+    |> reduceLeft(value: Optional<[StarGift.UniqueGift.Attribute]>.none, f: { previous, current in
+        guard let current, current.contains(where: { $0.attributeType == .model }),
+              current.contains(where: { $0.attributeType == .backdrop }),
+              current.contains(where: { $0.attributeType == .pattern }) else { return previous }
+        return current
+    })
+}
+
+public func duckGramPublicGiftSlug(title: String, number: Int32) -> String {
+    let stem = title.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    return stem + "-" + String(number)
+}
+
+public func duckGramUpgradePreview(account: Account, giftId: Int64) -> Signal<StarGiftUpgradePreview?, NoError> {
+    return combineLatest(_internal_starGiftUpgradePreview(account: account, giftId: giftId)
+        |> timeout(12.0, queue: .mainQueue(), alternate: .single(nil)),
+        duckGramUpgradeAttributes(account: account, giftId: giftId))
+    |> map { preview, attributes in
+        guard let attributes else { return preview }
+        return preview?.withAttributes(attributes) ?? StarGiftUpgradePreview(attributes: attributes, prices: [], nextPrices: [])
+    }
+}
+
+public func duckGramConfiguredGiftMetadata(account: Account, gift: StarGift.UniqueGift) -> Signal<StarGift.UniqueGift?, NoError> {
+    let slug = duckGramPublicGiftSlug(title: gift.title, number: gift.number)
+    let exact: Signal<StarGift.UniqueGift?, NoError> = _internal_getUniqueStarGift(account: account, slug: slug)
+    |> map { candidate -> StarGift.UniqueGift? in
+        guard candidate.giftId == gift.giftId, candidate.number == gift.number else { return nil }
+        return candidate
+    }
+    |> `catch` { _ in .single(nil) }
+    return exact |> mapToSignal { item -> Signal<StarGift.UniqueGift?, NoError> in
+        let source: Signal<StarGift.UniqueGift?, NoError>
+        if let item { source = .single(item) } else { source = visualGramGiftCollectionSample(account: account, giftId: gift.giftId) }
+        return source |> map { publicGift -> StarGift.UniqueGift? in
+            guard let publicGift, publicGift.giftId == gift.giftId else { return nil }
+            let exactComposition = item != nil && [.model, .pattern, .backdrop].allSatisfy { (kind: StarGift.UniqueGift.Attribute.AttributeType) in
+                guard let local = gift.attributes.first(where: { $0.attributeType == kind }),
+                      let remote = publicGift.attributes.first(where: { $0.attributeType == kind }) else { return false }
+                switch (local, remote) {
+                case let (.model(_, a, _, _), .model(_, b, _, _)), let (.pattern(_, a, _), .pattern(_, b, _)): return a.fileId == b.fileId
+                case let (.backdrop(_, a, _, _, _, _, _), .backdrop(_, b, _, _, _, _, _)): return a == b
+                default: return false
+                }
+            }
+            return StarGift.UniqueGift(id: gift.id, giftId: gift.giftId, title: gift.title, number: gift.number, slug: gift.slug, owner: gift.owner, attributes: gift.attributes, availability: publicGift.availability, giftAddress: nil, resellAmounts: gift.resellAmounts, resellForTonOnly: gift.resellForTonOnly, releasedBy: gift.releasedBy, valueAmount: exactComposition ? publicGift.valueAmount : nil, valueCurrency: exactComposition ? publicGift.valueCurrency : nil, valueUsdAmount: exactComposition ? publicGift.valueUsdAmount : nil, flags: gift.flags, themePeerId: gift.themePeerId, peerColor: gift.peerColor, hostPeerId: gift.hostPeerId, minOfferStars: gift.minOfferStars, craftChancePermille: gift.craftChancePermille)
+        }
+    }
+    |> timeout(10.0, queue: .mainQueue(), alternate: .single(nil))
 }
 
 public func duckGramCraftMetadata(account: Account, gift: StarGift.UniqueGift) -> Signal<StarGift.UniqueGift?, NoError> {
+    if gift.id < 0 && gift.slug.hasPrefix("custom-") { return duckGramConfiguredGiftMetadata(account: account, gift: gift) }
     let fallback = visualGramGiftCollectionSample(account: account, giftId: gift.giftId, forCrafting: true)
     if gift.id < 0 && (gift.slug.hasPrefix("DuckGramGift-") || gift.slug.hasPrefix("Gift-")) { return fallback }
     return _internal_getUniqueStarGift(account: account, slug: gift.slug)
@@ -189,8 +260,23 @@ public func duckGramCraftMetadata(account: Account, gift: StarGift.UniqueGift) -
     }
 }
 ''')
+    replace(core, 'func _internal_getStarGiftUpgradeAttributes(account: Account, giftId: Int64)', 'func _internal_getStarGiftUpgradeAttributes(account: Account, giftId: Int64, refreshTimeout: Double? = nil)')
+    replace(core, '''        if let cachedGifts = transaction.retrieveItemCacheEntry(id: giftUpgradesId(giftId: giftId))?.get(CachedStartGiftUpgradeAttributes.self) {
+            return .single(cachedGifts.attributes)
+            |> then(remote)
+        } else {
+            return remote
+        }''', '''        let refresh = refreshTimeout.map { remote |> timeout($0, queue: .mainQueue(), alternate: .single(nil)) } ?? remote
+        if let cachedGifts = transaction.retrieveItemCacheEntry(id: giftUpgradesId(giftId: giftId))?.get(CachedStartGiftUpgradeAttributes.self) {
+            return .single(cachedGifts.attributes) |> then(refresh)
+        } else {
+            return refresh
+        }''')
     view = components / 'Gifts/GiftViewScreen/Sources/GiftViewScreen.swift'
-    replace(view, '        private var visualGramUpgradeTemplate: StarGift.UniqueGift?\n', '        private var visualGramUpgradeTemplate: StarGift.UniqueGift?\n        private var duckGramUpgradeAttributes: [StarGift.UniqueGift.Attribute]?\n')
+    replace(view, '            let _ = (self.context.engine.payments.getUniqueStarGiftValueInfo(slug: uniqueGift.slug)', '''            let valuationSlug = uniqueGift.id < 0 && uniqueGift.slug.hasPrefix("custom-")
+                ? duckGramPublicGiftSlug(title: uniqueGift.title, number: uniqueGift.number)
+                : uniqueGift.slug
+            let _ = (self.context.engine.payments.getUniqueStarGiftValueInfo(slug: valuationSlug)''')
     text = view.read_text(encoding='utf-8')
     start = text.index('            if case let .profileGift(peerId, localProfile) = subject,')
     end = text.index('            if let arguments = subject.arguments', start)
@@ -199,12 +285,9 @@ public func duckGramCraftMetadata(account: Account, gift: StarGift.UniqueGift) -
                let local = VisualGramLocalAppearance.shared.localGift(accountId: context.account.peerId, reference: reference),
                local.direction == .received, local.isHistoryOnly != true {
                 switch local.gift {
-                case let .generic(gift) where gift.upgradeStars != nil:
+                case let .generic(gift):
                     self.visualGramMetadata.set((visualGramGiftCollectionSample(account: context.account, giftId: gift.id) |> deliverOnMainQueue).start(next: { [weak self] template in
                         self?.visualGramUpgradeTemplate = template
-                    }))
-                    self.upgradePreviewDisposable.add((TelegramCore.duckGramUpgradeAttributes(account: context.account, giftId: gift.id) |> deliverOnMainQueue).start(next: { [weak self] attributes in
-                        self?.duckGramUpgradeAttributes = attributes
                     }))
                 case let .unique(gift) where local.isCrafted != true && local.craftChance == nil && !local.isBurnedCollectible:
                     self.visualGramMetadata.set((duckGramCraftMetadata(account: context.account, gift: gift) |> deliverOnMainQueue).start(next: { [weak self] fresh in
@@ -233,7 +316,13 @@ public func duckGramCraftMetadata(account: Account, gift: StarGift.UniqueGift) -
                     return
                 }
                 guard let reference = self.visualGramReference,''', 1)
-    text = text.replace('preview: preview, keepOriginalInfo: self.keepOriginalInfo, template: self.visualGramUpgradeTemplate)', 'preview: self.duckGramUpgradeAttributes.map { preview.withAttributes($0) } ?? preview, keepOriginalInfo: self.keepOriginalInfo, template: self.visualGramUpgradeTemplate)', 1)
+    text = text.replace('self.context.engine.payments.starGiftUpgradePreview(giftId: gift.id) |> deliverOnMainQueue', 'duckGramUpgradePreview(account: self.context.account, giftId: gift.id) |> deliverOnMainQueue')
+    eager = 'if arguments.canUpgrade || arguments.upgradeStars != nil || arguments.prepaidUpgradeHash != nil || self.visualGramCanManage {\n                        self.upgradePreviewDisposable.add((context.engine.payments.starGiftUpgradePreview(giftId: gift.id)'
+    assert text.count(eager) == 1
+    text = text.replace(eager, eager.replace('self.upgradePreviewDisposable.add((context.engine.payments.starGiftUpgradePreview(giftId: gift.id)', '''let preview = self.isVisualGramGift
+                            ? duckGramUpgradePreview(account: context.account, giftId: gift.id)
+                            : context.engine.payments.starGiftUpgradePreview(giftId: gift.id)
+                        self.upgradePreviewDisposable.add((preview'''))
     text = text.replace('''                if state.isVisualGramGift { upgradeString = strings.Gift_Upgrade_Upgrade }
                 let buttonTitle = subject.arguments?.upgradeStars != nil ? strings.Gift_Upgrade_Confirm : upgradeString''', '''                if state.isVisualGramGift {
                     upgradeString = "Улучшить за \\(VisualGramLocalAppearance.localGiftUpgradeStars) звезд"
@@ -250,6 +339,10 @@ public func duckGramCraftMetadata(account: Account, gift: StarGift.UniqueGift) -
     text = before + menu
     text = text.replace('if let _ = state.subject.arguments?.canCraftDate {', 'if (!state.isVisualGramGift || state.visualGramCanManage), let _ = state.subject.arguments?.canCraftDate {', 1)
     text = text.replace('if VisualGramLocalAppearance.isLocalReference(self.subject.arguments?.reference), !VisualGramLocalAppearance.shared.canManageLocalGift(accountId: self.context.account.peerId, reference: self.subject.arguments?.reference) { return }', 'if self.isVisualGramGift && !self.visualGramCanManage { return }', 1)
+    availability_start = text.index('                    let issuedString = presentationStringsFormattedNumber(uniqueGift.availability.issued')
+    availability_end = text.index('                    if let valueAmount = uniqueGift.valueAmount', availability_start)
+    block = text[availability_start:availability_end]
+    text = text[:availability_start] + '                    if uniqueGift.availability.total > 0 && uniqueGift.availability.issued > 0 {\n' + ''.join('    ' + line if line.strip() else line for line in block.splitlines(keepends=True)) + '                    }\n\n' + text[availability_end:]
     view.write_text(text, encoding='utf-8', newline='\n')
 
 

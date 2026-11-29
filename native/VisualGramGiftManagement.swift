@@ -356,17 +356,15 @@ public extension VisualGramLocalAppearance {
 
     static func makeUpgradedGift(_ generic: StarGift.Gift, preview: StarGiftUpgradePreview, ownerId: EnginePeer.Id, template: StarGift.UniqueGift? = nil) -> StarGift.UniqueGift? {
         guard template == nil || template?.giftId == generic.id else { return nil }
-        guard generic.upgradeStars != nil,
-              let model = preview.attributes.filter({ if case let .model(_, _, _, crafted) = $0 { return !crafted }; return false }).randomElement(),
+        guard let model = preview.attributes.filter({ if case let .model(_, _, _, crafted) = $0 { return !crafted }; return false }).randomElement(),
               let pattern = preview.attributes.filter({ $0.attributeType == .pattern }).randomElement(),
               let backdrop = preview.attributes.filter({ $0.attributeType == .backdrop }).randomElement() else { return nil }
-        let total = max(1, template?.availability.total ?? generic.availability?.total ?? 100000)
-        let number = template?.number ?? Int32.random(in: 1 ... total)
+        let number = template?.number ?? Int32.random(in: 1 ... max(1, generic.availability?.total ?? Int32.max))
         let title = template?.title ?? generic.title ?? "Gift"
         return StarGift.UniqueGift(id: -Int64.random(in: 1 ... Int64.max), giftId: generic.id,
             title: title, number: number,
             slug: template?.slug ?? "DuckGramGift-\(UUID().uuidString)", owner: .peerId(ownerId), attributes: [model, pattern, backdrop],
-            availability: .init(issued: 1, total: total), giftAddress: nil, resellAmounts: nil,
+            availability: template?.availability ?? .init(issued: 0, total: 0), giftAddress: nil, resellAmounts: nil,
             resellForTonOnly: false, releasedBy: generic.releasedBy, valueAmount: nil, valueCurrency: nil,
             valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil,
             minOfferStars: nil, craftChancePermille: template?.craftChancePermille)

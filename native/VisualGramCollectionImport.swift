@@ -148,25 +148,30 @@ public extension VisualGramLocalAppearance {
 }
 
 public extension VisualGramLocalAppearance {
-    func importPublicUsernames(accountId: EnginePeer.Id, targetPeerId: EnginePeer.Id, names: [String], existingNames: [String], now: Int32) -> Int? {
+    func importPublicUsernames(accountId: EnginePeer.Id, targetPeerId: EnginePeer.Id, names: [String], existingNames: [String], now: Int32, purchases: [String: VisualGramUsername] = [:]) -> Int? {
         var added = 0
         let persisted = self.updateValues(recordOperations: false) { values in
             let key = String(targetPeerId.toInt64())
             var value = values[key] ?? VisualGramAppearance()
-            added = Self.appendPublicUsernames(names, existingNames: existingNames, into: &value, now: now)
+            added = Self.appendPublicUsernames(names, existingNames: existingNames, into: &value, now: now, purchases: purchases)
             values[key] = value
         }
         return persisted ? added : nil
     }
 
     @discardableResult
-    static func appendPublicUsernames(_ names: [String], existingNames: [String], into value: inout VisualGramAppearance, now: Int32) -> Int {
+    static func appendPublicUsernames(_ names: [String], existingNames: [String], into value: inout VisualGramAppearance, now: Int32, purchases: [String: VisualGramUsername] = [:]) -> Int {
         var seen = Set((existingNames + value.usernames.map { $0.name }).map { $0.lowercased() })
         var added = 0
         for name in names {
-            guard let valid = VisualGramCollectionImport.username(from: name),
-                  seen.insert(valid.lowercased()).inserted else { continue }
-            value.usernames.append(VisualGramUsername(name: valid, purchaseDate: now, tonAmount: 0, usdAmount: 0))
+            guard let valid = VisualGramCollectionImport.username(from: name) else { continue }
+            let key = valid.lowercased()
+            if let purchase = purchases[key], let index = value.usernames.firstIndex(where: { $0.name.lowercased() == key }),
+               value.usernames[index].tonAmount == 0, value.usernames[index].usdAmount == 0 {
+                value.usernames[index] = purchase
+            }
+            guard seen.insert(key).inserted else { continue }
+            value.usernames.append(purchases[key] ?? VisualGramUsername(name: valid, purchaseDate: 0, tonAmount: 0, usdAmount: 0))
             added += 1
         }
         if added > 0 { value.enabled = true }

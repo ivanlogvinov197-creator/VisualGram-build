@@ -245,6 +245,10 @@ private final class VisualGramAppearanceActions {
 
     func toggle(_ id: Int32, value: Bool) {
         guard VisualGramActivation.shared.hasAccess else { self.openActivation(); return }
+        if id == 9911 {
+            VisualGramLocalAppearance.shared.update(accountId: self.context.account.peerId) { $0.ghostMode = value }
+            return
+        }
         if id == 908 {
             VisualGramLocalAppearance.shared.update(accountId: self.context.account.peerId) { $0.profileV2Enabled = value }
             return
@@ -341,7 +345,12 @@ private final class VisualGramAppearanceActions {
         if id == 905 { self.showGuide(); return }
         if (910..<(910 + Int32(VisualGramGuide.topics.count))).contains(id) { self.showGuide(topic: Int(id - 910)); return }
         if id == 1000 { self.openActivation(); return }
+        if id == 9912, let controller = self.controller {
+            self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: "https://t.me/duckkgrambot", forceExternal: false, presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
+            return
+        }
         guard VisualGramActivation.shared.hasAccess else { self.openActivation(); return }
+        if id == 9910 { self.activeSection.set(3); return }
         if (900...902).contains(id) { self.activeSection.set(id - 900); return }
 
         switch id {
@@ -684,7 +693,7 @@ private final class VisualGramAppearanceActions {
                 familyId = value.giftId
                 original = value.attributes
             }
-            self.variantsLoad.set((self.context.engine.payments.getStarGiftUpgradeAttributes(giftId: familyId)
+            self.variantsLoad.set((duckGramUpgradeAttributes(account: self.context.account, giftId: familyId)
             |> deliverOnMainQueue).start(next: { [weak actions = self, weak picker = catalog] variants in
                 guard let actions, let picker, picker.view.window != nil, actions.targetPeerId == target, VisualGramActivation.shared.hasAccess else { return }
                 guard let variants, variants.contains(where: { $0.attributeType == .model }),
@@ -736,18 +745,23 @@ private final class VisualGramAppearanceActions {
                     releasedBy = value.releasedBy
                 }
                 let unique = StarGift.UniqueGift(id: Int64.random(in: Int64.min + 1 ..< 0), giftId: familyId, title: title, number: serial, slug: "custom-" + UUID().uuidString, owner: .peerId(target), attributes: attributes, availability: availability, giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: releasedBy, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil)
-                if direction == .sent {
-                    self.configureReceipt(direction: .sent) { [weak actions = self] in
-                        guard let actions, actions.targetPeerId == target, VisualGramActivation.shared.hasAccess else { return }
-                        actions.previewGift(.unique(unique))
+                self.variantsLoad.set((duckGramConfiguredGiftMetadata(account: self.context.account, gift: unique)
+                |> deliverOnMainQueue).start(next: { [weak actions = self] result in
+                    guard let actions, actions.targetPeerId == target, VisualGramActivation.shared.hasAccess else { return }
+                    let selectedGift = StarGift.unique(result ?? unique)
+                    if direction == .sent {
+                        actions.configureReceipt(direction: .sent) { [weak sender = actions] in
+                            guard let sender, sender.targetPeerId == target, VisualGramActivation.shared.hasAccess else { return }
+                            sender.previewGift(selectedGift)
+                        }
+                    } else {
+                        actions.direction = .received
+                        actions.counterpartyId = nil
+                        actions.giftText = ""
+                        actions.giftDate = Int32(clamping: Int64(Date().timeIntervalSince1970))
+                        actions.previewGift(selectedGift)
                     }
-                } else {
-                    self.direction = .received
-                    self.counterpartyId = nil
-                    self.giftText = ""
-                    self.giftDate = Int32(clamping: Int64(Date().timeIntervalSince1970))
-                    self.previewGift(.unique(unique))
-                }
+                }))
             }))
         }
         number.addAction(UIAlertAction(title: "Отмена", style: .cancel))
@@ -824,8 +838,17 @@ private final class VisualGramAppearanceActions {
                 confirm.addAction(UIAlertAction(title: "Отмена", style: .cancel))
                 confirm.addAction(UIAlertAction(title: "Добавить", style: .default, handler: { [weak self] _ in
                     guard let self, self.targetPeerId == target else { return }
-                    let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: target))
-                    |> deliverOnMainQueue).startStandalone(next: { [weak self] targetUser in
+                    let lookups: [Signal<VisualGramUsername?, NoError>] = sourceNames.map { name in
+                        self.context.engine.peers.getCollectibleUsernameInfo(username: name)
+                        |> map { info -> VisualGramUsername? in
+                            guard let info, info.purchaseDate > 0, info.currency == "USD", info.cryptoCurrency == "TON" else { return nil }
+                            return VisualGramUsername(name: name, purchaseDate: info.purchaseDate, tonAmount: info.cryptoCurrencyAmount, usdAmount: info.currencyAmount)
+                        }
+                        |> take(1)
+                        |> timeout(15.0, queue: .mainQueue(), alternate: .single(nil))
+                    }
+                    let _ = (combineLatest(self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: target)), combineLatest(lookups))
+                    |> deliverOnMainQueue).startStandalone(next: { [weak self] targetUser, items in
                         guard let self, self.targetPeerId == target, VisualGramActivation.shared.hasAccess else { return }
                         var existing: [String] = []
                         if case let .user(user) = targetUser {
@@ -834,11 +857,12 @@ private final class VisualGramAppearanceActions {
                         }
                         guard let added = VisualGramLocalAppearance.shared.importPublicUsernames(
                             accountId: self.context.account.peerId, targetPeerId: target, names: sourceNames,
-                            existingNames: existing, now: Int32(clamping: Int64(Date().timeIntervalSince1970))) else {
+                            existingNames: existing, now: Int32(clamping: Int64(Date().timeIntervalSince1970)),
+                            purchases: Dictionary(items.compactMap { $0 }.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })) else {
                             self.message("Не удалось сохранить юзернеймы. Проверь доступ и попробуй снова.")
                             return
                         }
-                        self.message(added == 0 ? "Все юзернеймы уже добавлены." : "Добавлено юзернеймов: \(added).")
+                        self.message(added == 0 ? "Юзернеймы проверены." : "Добавлено юзернеймов: \(added).")
                     })
                 }))
                 self.presentNative(confirm)
@@ -1282,6 +1306,7 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
             add(904, -1, "Демонстрационный режим: созданные здесь балансы, подарки и операции не являются реальными покупками или переводами Telegram и Fragment.", .info)
             add(900, 0, "Профиль", .button("")); add(901, 0, "Подарки", .button("")); add(902, 0, "Балансы", .button(""))
             add(907, 0, "Каналы", .button(""))
+            add(9910, 0, "Прочее", .button(""))
             add(40, 1, "Очистить всё оформление", .destructive)
         } else {
             add(903, -1, "Назад", .button(""))
@@ -1304,6 +1329,8 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
                 add(25, 0, "Скопировать подарки", .button(""))
                 add(23, 1, "Отправить NFT", .button("")); add(22, 1, "Отправить обычный подарок", .button(""))
                 add(27, 2, "Мои подарки", .button("")); add(26, 2, "История операций", .button(""))
+            case 3:
+                add(9911, 0, "Режим призрака", .toggle(VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).ghostMode ?? false))
             default:
                 add(30, 0, "Баланс звёзд", .button(value.stars.map(String.init) ?? "Настоящий баланс"))
                 add(31, 0, "Добавить операцию", .button(""))
@@ -1314,8 +1341,12 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
             }
         }
         }
+        if activeSection == -1 {
+            add(9913, 99, "Пробный доступ — 1 день", .info)
+            add(9912, 99, "Купить доступ", .button("@duckkgrambot"))
+        }
         entries.sort()
-        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(activeSection == -1 ? "DuckGram" : ["Профиль", "Подарки", "Балансы"][Int(activeSection)]), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
+        let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(activeSection == -1 ? "DuckGram" : ["Профиль", "Подарки", "Балансы", "Прочее"][Int(activeSection)]), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, animateChanges: false)
         return (controllerState, (listState, actions))
     }

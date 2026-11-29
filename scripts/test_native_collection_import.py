@@ -98,6 +98,12 @@ assert(restored.importPublicUsernames(accountId: account, targetPeerId: target,
 let names = restored.values["20"]!.usernames
 assert(names.map(\.name) == ["Alice", "Other_name"] && names.allSatisfy { $0.tonAmount == 0 && $0.usdAmount == 0 })
 assert(restored.importPublicUsernames(accountId: account, targetPeerId: target, names: ["alice", "other_name"], existingNames: [], now: 124) == 0)
+let receipt = VisualGramUsername(name: "Alice", purchaseDate: 42, tonAmount: 123000000000, usdAmount: 60000)
+assert(restored.importPublicUsernames(accountId: account, targetPeerId: target, names: ["Alice"], existingNames: [], now: 124, purchases: ["alice": receipt]) == 0)
+assert(restored.appearance(accountId: account, targetPeerId: target).usernames.first == receipt)
+assert(restored.importPublicUsernames(accountId: account, targetPeerId: target, names: ["Alice"], existingNames: [], now: 124, purchases: [:]) == 0)
+assert(restored.appearance(accountId: account, targetPeerId: target).usernames.first == receipt)
+
 restored.failWrite = true
 assert(restored.importPublicCollection(accountId: account, targetPeerId: target, items: [VisualGramCollectionImport.Item(gift: .generic(2), date: 101, sourceKey: "user:3")]) == nil)
 assert(restored.importPublicUsernames(accountId: account, targetPeerId: target, names: ["NewName"], existingNames: [], now: 125) == nil)

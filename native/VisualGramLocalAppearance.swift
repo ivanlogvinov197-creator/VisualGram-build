@@ -1,4 +1,5 @@
 import Foundation
+import Postbox
 import SwiftSignalKit
 
 public enum VisualGramNameColor: Codable, Equatable {
@@ -179,7 +180,7 @@ public struct VisualGramGift: Codable, Equatable {
 
     public func profileGift(accountId: EnginePeer.Id, sender: EnginePeer?) -> ProfileGiftsContext.State.StarGift {
         let canUpgrade: Bool
-        if case let .generic(gift) = self.gift { canUpgrade = gift.upgradeStars != nil && self.direction == .received && self.isHistoryOnly != true } else { canUpgrade = false }
+        if case .generic = self.gift { canUpgrade = self.direction == .received && self.isHistoryOnly != true } else { canUpgrade = false }
         let transferStars: Int64?
         if case .unique = self.gift, self.direction == .received, self.isHistoryOnly != true { transferStars = VisualGramLocalAppearance.localGiftTransferStars } else { transferStars = nil }
         return ProfileGiftsContext.State.StarGift(gift: self.displayGift(accountId: accountId), reference: self.reference(accountId: accountId), fromPeer: sender, date: self.date, text: self.text.isEmpty ? nil : self.text, entities: self.textEntities, nameHidden: self.nameHidden ?? false, savedToProfile: self.savedToProfile ?? true, pinnedToTop: self.pinnedToTop ?? false, convertStars: nil, canUpgrade: canUpgrade, canExportDate: nil, upgradeStars: nil, transferStars: transferStars, canTransferDate: nil, canResaleDate: nil, collectionIds: self.collectionIds, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: nil, isRefunded: false, canCraftAt: ((self.direction == .received && self.isHistoryOnly != true && self.isCrafted != true && (self.craftChance ?? 0) > 0 && !self.isBurnedCollectible) ? (self.canCraftAt ?? 0) : nil))
@@ -198,6 +199,7 @@ public struct VisualGramPremiumGift: Codable, Equatable {
 
 public struct VisualGramAppearance: Codable, Equatable {
     public var profileV2Enabled: Bool?
+    public var ghostMode: Bool?
     public var enabled = false
     public var premium = false
     public var verified = false
@@ -280,6 +282,8 @@ public final class VisualGramLocalAppearance {
             self.defaults.set(accounts, forKey: "visualgram.appearance.purchaseAccounts.v1")
             self.defaults.set(slugs, forKey: "visualgram.appearance.purchaseSlugs.v1")
             self.defaults.set(encrypted, forKey: VisualGramAppearanceCipher.storageName)
+            let hiddenAccounts = values.compactMap { $0.value.ghostMode == true ? $0.key : nil }
+            self.defaults.set(hiddenAccounts, forKey: "duckgram.privacy.hiddenAccounts.v1")
             if migrating && self.defaults.synchronize() {
                 self.defaults.removeObject(forKey: "visualgram.appearance.v3")
                 self.defaults.removeObject(forKey: "visualgram.appearance.v2")
@@ -674,5 +678,25 @@ public final class VisualGramLocalAppearance {
         }
         guard let fileId, let patternId, let colors else { return false }
         return self.setLocalEmojiStatus(accountId: accountId, targetPeerId: targetPeerId, status: PeerEmojiStatus(content: .starGift(id: gift.id, fileId: fileId, title: gift.title, slug: gift.slug, patternFileId: patternId, innerColor: colors.0, outerColor: colors.1, patternColor: colors.2, textColor: colors.3), expirationDate: expirationDate))
+    }
+}
+
+extension VisualGramLocalAppearance {
+    public func hidesActivity(accountId: EnginePeer.Id) -> Bool {
+        let key = String(accountId.toInt64())
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if let configured = self.values[key]?.ghostMode { return configured }
+        // The encrypted appearance vault can be unavailable before activation or after expiry.
+        return self.defaults.stringArray(forKey: "duckgram.privacy.hiddenAccounts.v1")?.contains(key) == true
+    }
+
+    func hidesActivity(in transaction: Transaction) -> Bool {
+        guard let account = transaction.getState() as? AuthorizedAccountState else { return false }
+        return self.hidesActivity(accountId: account.peerId)
+    }
+
+    public func hidesActivitySignal(accountId: EnginePeer.Id) -> Signal<Bool, NoError> {
+        self.changes |> map { _ in self.hidesActivity(accountId: accountId) } |> distinctUntilChanged
     }
 }
