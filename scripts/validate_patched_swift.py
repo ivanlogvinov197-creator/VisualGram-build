@@ -11,7 +11,7 @@ from test_native_paid_stars import validate_compose_capture
 def validate_launch_presentation(root):
     path = Path(root) / 'submodules/TelegramUI/Sources/TelegramRootController.swift'
     source = path.read_text(encoding='utf-8')
-    if re.search(r'\bself\.present\([^;{}]*?\banimated\s*:', source, re.DOTALL):
+    if re.search(r'\bself\.present\(', source, re.DOTALL):
         raise RuntimeError('TelegramRootController inherits a trapping UIKit present(_:animated:) override')
     print('PASS: root controller avoids the trapping UIKit presentation API')
 

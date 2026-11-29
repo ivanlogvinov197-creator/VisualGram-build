@@ -131,7 +131,7 @@ def apply_duckgram(root):
                     welcomeController?.dismissAnimated()
                 }
                 welcome.view.isUserInteractionEnabled = false
-                self.present(welcome, in: .window(.root))
+                tabs.present(welcome, in: .window(.root))
                 Queue.mainQueue().after(3.0) { [weak welcomeController = welcome] in
                     welcomeController?.view.isUserInteractionEnabled = true
                 }
