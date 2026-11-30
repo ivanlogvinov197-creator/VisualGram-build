@@ -7,6 +7,10 @@ on:
         description: Build and stream DuckGram in iOS Simulator
         type: boolean
         default: false
+      rebuild_simulator:
+        description: Rebuild Simulator app using Bazel cache instead of saved app
+        type: boolean
+        default: false
       validation_only:
         description: Validate source patches and Swift syntax without compiling IPA
         type: boolean
@@ -152,7 +156,36 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Select Xcode and encryption tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          test "$(uname -m)" = arm64
+          brew install openssl@3
+          echo "PREVIEW_OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
+      - name: Test encrypted Simulator cache helpers
+        run: python3 scripts/test_simulator_cache.py
+      - name: Identify Simulator build
+        id: identity
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          IPA_EXPORT_PASSWORD: ${{ secrets.IPA_EXPORT_PASSWORD }}
+        run: python3 scripts/simulator_cache.py identity
+      - name: Restore encrypted Simulator application
+        if: inputs.rebuild_simulator != true
+        id: app_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/preview-cache/app.enc
+          key: sim-app-v1-${{ steps.identity.outputs.base }}-${{ steps.identity.outputs.source }}
+      - name: Verify saved Simulator application
+        id: saved_app
+        env:
+          IPA_EXPORT_PASSWORD: ${{ secrets.IPA_EXPORT_PASSWORD }}
+        run: python3 scripts/simulator_cache.py restore-app
       - name: Checkout pinned Telegram
+        if: steps.saved_app.outputs.hit != 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/Telegram-iOS
@@ -167,10 +200,11 @@ jobs:
           test "$(uname -m)" = arm64
           xcodebuild -version
           xcrun simctl list runtimes
-          brew install openssl@3 cloudflared
+          brew install cloudflared
           npm install --prefix "$RUNNER_TEMP/preview-tools" serve-sim@0.1.49
           python3 scripts/prepare_preview_simulator.py
       - name: Install signing assets
+        if: steps.saved_app.outputs.hit != 'true'
         id: signing
         env:
           BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
@@ -178,6 +212,7 @@ jobs:
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
         run: bash scripts/install-signing.sh
       - name: Prepare simulator source
+        if: steps.saved_app.outputs.hit != 'true'
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
@@ -189,7 +224,22 @@ jobs:
           python3 telegram-native/build-system/Make/PostboxImportCheck.py telegram-native
           mkdir -p "$RUNNER_TEMP/native-signing/profiles" "$RUNNER_TEMP/native-signing/certs"
           cp "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/native-signing/profiles/Telegram.mobileprovision"
+      - name: Restore encrypted Bazel disk cache
+        if: steps.saved_app.outputs.hit != 'true'
+        id: bazel_cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/preview-cache/bazel.enc
+          key: sim-bazel-v1-${{ steps.identity.outputs.base }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sim-bazel-v1-${{ steps.identity.outputs.base }}-
+      - name: Decrypt Bazel disk cache
+        if: steps.saved_app.outputs.hit != 'true'
+        env:
+          IPA_EXPORT_PASSWORD: ${{ secrets.IPA_EXPORT_PASSWORD }}
+        run: python3 scripts/simulator_cache.py restore-bazel
       - name: Build DuckGram for iOS Simulator
+        if: steps.saved_app.outputs.hit != 'true'
+        id: compile
         working-directory: telegram-native
         run: |
           python3 build-system/Make/Make.py --cacheDir "$RUNNER_TEMP/telegram-sim-cache" \
@@ -197,6 +247,32 @@ jobs:
             --codesigningInformationPath "$RUNNER_TEMP/native-signing" \
             --buildNumber "$((1000 + GITHUB_RUN_NUMBER))" --configuration debug_sim_arm64 \
             --outputBuildArtifactsPath "$RUNNER_TEMP/simulator-artifacts"
+      # Save immediately after compilation, before the hour-long interactive session.
+      - name: Encrypt Simulator app and Bazel cache
+        if: steps.compile.outcome == 'success'
+        env:
+          IPA_EXPORT_PASSWORD: ${{ secrets.IPA_EXPORT_PASSWORD }}
+        run: |
+          python3 scripts/simulator_cache.py save-app
+          python3 scripts/simulator_cache.py save-bazel
+      - name: Save encrypted Simulator application
+        if: steps.compile.outcome == 'success'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/preview-cache/app.enc
+          key: sim-app-v1-${{ steps.identity.outputs.base }}-${{ steps.identity.outputs.source }}
+      - name: Save encrypted Bazel disk cache
+        if: steps.compile.outcome == 'success'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/preview-cache/bazel.enc
+          key: ${{ steps.bazel_cache.outputs.cache-primary-key }}
+      - name: Record cache result
+        run: |
+          echo "### Simulator cache" >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified saved application: ${{ steps.saved_app.outputs.hit }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Bazel cache restored: ${{ steps.bazel_cache.outputs.cache-matched-key != '' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Compilation: ${{ steps.compile.outcome }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove build credentials before preview
         run: |
           security delete-keychain "$RUNNER_TEMP/visualgram-signing.keychain-db" 2>/dev/null || true
@@ -209,6 +285,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SERVE_SIM_AUTH_TOKEN: ${{ secrets.DUCKGRAM_PREVIEW_TOKEN }}
         run: python3 scripts/run_simulator_preview.py
+      - name: Upload first Simulator frame
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Simulator-preview-proof
+          path: ${{ runner.temp }}/duckgram-preview-first-frame.png
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Cleanup simulator
         if: always()
         run: |
