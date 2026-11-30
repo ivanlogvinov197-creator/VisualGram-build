@@ -11,9 +11,22 @@ from unittest.mock import patch
 import zipfile
 
 import simulator_cache as cache
+from prepare_preview_simulator import runtime_candidates
 
 
 class SimulatorCacheTests(unittest.TestCase):
+    def test_hardware_specific_runtime_cannot_shadow_general_runtime(self):
+        prefix = "com.apple.CoreSimulator.SimRuntime."
+        values = [{"identifier": prefix + name, "version": version, "isAvailable": available}
+                  for name, version, available in [
+                      ("iOS-27-2-iPhone19-4", "27.2", True),
+                      ("iOS-27-1", "27.1", True),
+                      ("iOS-27-2", "27.2", True),
+                      ("iOS-28-0", "28.0", False),
+                      ("tvOS-27-2", "27.2", True)]]
+        self.assertEqual([r["identifier"] for r in runtime_candidates(values)],
+                         [prefix + "iOS-27-2", prefix + "iOS-27-1"])
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
