@@ -47,6 +47,17 @@ def fetch(url):
     with urllib.request.urlopen(request, timeout=10) as response:
         return response.read()
 
+
+def check_stream_health():
+    # serve-sim 0.1.49 exposes /api and /helper/<udid>/health.
+    # /readyz belongs to a different fork and is not supported here.
+    selected = json.loads(fetch("http://127.0.0.1:3200/api"))
+    if not selected or selected.get("device") != udid:
+        raise RuntimeError("Preview server has not attached to the selected Simulator")
+    health = json.loads(fetch(f"http://127.0.0.1:3200/helper/{udid}/health"))
+    if health.get("status") != "ok":
+        raise RuntimeError("Simulator helper is unhealthy")
+
 processes = []
 logs = []
 try:
@@ -60,7 +71,7 @@ try:
         if processes[0].poll() is not None:
             raise RuntimeError("Simulator streaming process exited")
         try:
-            fetch("http://127.0.0.1:3200/readyz")
+            check_stream_health()
             ready = True
             break
         except Exception:
@@ -92,10 +103,19 @@ try:
     while time.monotonic() < end:
         if any(process.poll() is not None for process in processes):
             raise RuntimeError("Preview process stopped unexpectedly")
-        fetch("http://127.0.0.1:3200/readyz")
+        check_stream_health()
         time.sleep(30)
     status("error", "Preview session expired")
 except BaseException:
+    # Keep diagnostics useful without disclosing bearer keys or GH credentials.
+    for name in ("serve-sim.log", "cloudflared-output.log"):
+        path = temporary / name
+        if path.exists():
+            diagnostic = path.read_text(errors="replace")[-10000:]
+            for secret in (token, os.environ.get("GH_TOKEN", "")):
+                if secret:
+                    diagnostic = diagnostic.replace(secret, "[redacted]")
+            print(f"Preview diagnostic ({name}):\n{diagnostic}", flush=True)
     try:
         status("error", "Preview session stopped; see workflow diagnostics")
     except Exception:

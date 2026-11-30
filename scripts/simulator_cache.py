@@ -36,8 +36,26 @@ def identity():
     )}
     toolchain["config"] = hashlib.sha256(json.dumps(private, sort_keys=True).encode()).hexdigest()
     base = hashlib.sha256(json.dumps(toolchain, sort_keys=True).encode()).hexdigest()
-    source = command("git", "rev-parse", "HEAD^{tree}")
+    source = application_source_identity()
     return {"base": base, "source": source}
+
+
+def application_source_identity():
+    # Streaming helpers/tests/docs do not change the compiled Telegram app.
+    def inputs(ref):
+        entries = command("git", "ls-tree", "-r", ref, "--", "native", "scripts")
+        return "\n".join(line for line in entries.splitlines()
+                         if line.split("\t", 1)[1].startswith(("native/", "scripts/apply_native"))
+                         or line.endswith("\tscripts/prepare_native.py"))
+    current = inputs("HEAD")
+    # Preserve the already populated v1 cache when its app inputs are identical.
+    baseline = "9bbb80ffc71c29cf628fd34cc1b14061566c06bb"
+    exists = subprocess.run(["git", "cat-file", "-e", baseline + "^{commit}"], capture_output=True).returncode == 0
+    if exists:
+        previous = inputs(baseline)
+        if current == previous:
+            return command("git", "rev-parse", baseline + "^{tree}")
+    return hashlib.sha256(current.encode()).hexdigest()
 
 
 def crypt(source, destination, decrypt=False):

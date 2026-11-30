@@ -9,11 +9,15 @@ Run `Build native Telegram client` with `simulator_preview=true`.
 * Set `rebuild_simulator=true` to test a compilation with the Bazel cache even when
   a saved application exists. Leave it false for normal preview launches.
 
-The app key includes the complete tracked Git tree, Xcode build version, macOS,
+The app key includes native files and preparation/patch scripts, Xcode build version, macOS,
 architecture, pinned upstream, configuration and a fingerprint of private build
 inputs. Bazel can restore across source changes, but not across incompatible
 toolchains or private configurations. Changing the build number still invalidates
 version-related build actions as intended.
+
+Preview streaming helpers, tests and documentation can change without rebuilding
+the unchanged app. The original v1 app cache is reused only after comparing all
+of its app input Git blobs against the current revision.
 
 Only encrypted archives are uploaded to the GitHub cache service, using the
 existing `IPA_EXPORT_PASSWORD`. No Simulator user data, accounts, keychains,
