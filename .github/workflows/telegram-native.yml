@@ -3,6 +3,10 @@ name: Build native Telegram client
 on:
   workflow_dispatch:
     inputs:
+      simulator_preview:
+        description: Build and stream DuckGram in iOS Simulator
+        type: boolean
+        default: false
       validation_only:
         description: Validate source patches and Swift syntax without compiling IPA
         type: boolean
@@ -13,6 +17,7 @@ permissions:
 
 jobs:
   native:
+    if: inputs.simulator_preview != true
     runs-on: xcode-27
     timeout-minutes: 180
     steps:
@@ -129,6 +134,90 @@ jobs:
       - name: Remove temporary credentials
         if: always()
         run: |
+          security delete-keychain "$RUNNER_TEMP/visualgram-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/profile.plist"
+          rm -f "$RUNNER_TEMP/signing-key.pem" "$RUNNER_TEMP/signing-compatible.p12" "$RUNNER_TEMP/native-configuration.json"
+          rm -f "$RUNNER_TEMP/native-signing/profiles/Telegram.mobileprovision"
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/visualgram-ci.mobileprovision"
+
+  simulator:
+    if: inputs.simulator_preview == true
+    runs-on: xcode-27
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Checkout DuckGram
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Checkout pinned Telegram
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: TelegramMessenger/Telegram-iOS
+          ref: 24638bc69bd083981b178dd1e7f921eebbf7fc46
+          path: telegram-native
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Prepare Mac and preview tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun simctl list runtimes
+          brew install openssl@3 cloudflared
+          npm install --prefix "$RUNNER_TEMP/preview-tools" serve-sim@0.1.49
+          python3 scripts/prepare_preview_simulator.py
+      - name: Install signing assets
+        id: signing
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+        run: bash scripts/install-signing.sh
+      - name: Prepare simulator source
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          SIGNING_TEAM: ${{ steps.signing.outputs.team }}
+          APP_BUNDLE_ID: ${{ steps.signing.outputs.bundle }}
+        run: |
+          python3 scripts/prepare_native.py telegram-native --configuration "$RUNNER_TEMP/native-configuration.json"
+          python3 scripts/apply_native_features.py telegram-native
+          python3 telegram-native/build-system/Make/PostboxImportCheck.py telegram-native
+          mkdir -p "$RUNNER_TEMP/native-signing/profiles" "$RUNNER_TEMP/native-signing/certs"
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/native-signing/profiles/Telegram.mobileprovision"
+      - name: Build DuckGram for iOS Simulator
+        working-directory: telegram-native
+        run: |
+          python3 build-system/Make/Make.py --cacheDir "$RUNNER_TEMP/telegram-sim-cache" \
+            build --continueOnError --configurationPath "$RUNNER_TEMP/native-configuration.json" \
+            --codesigningInformationPath "$RUNNER_TEMP/native-signing" \
+            --buildNumber "$((1000 + GITHUB_RUN_NUMBER))" --configuration debug_sim_arm64 \
+            --outputBuildArtifactsPath "$RUNNER_TEMP/simulator-artifacts"
+      - name: Remove build credentials before preview
+        run: |
+          security delete-keychain "$RUNNER_TEMP/visualgram-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/profile.plist"
+          rm -f "$RUNNER_TEMP/signing-key.pem" "$RUNNER_TEMP/signing-compatible.p12" "$RUNNER_TEMP/native-configuration.json"
+          rm -f "$RUNNER_TEMP/native-signing/profiles/Telegram.mobileprovision"
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/visualgram-ci.mobileprovision"
+      - name: Run protected browser preview for 60 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVE_SIM_AUTH_TOKEN: ${{ secrets.DUCKGRAM_PREVIEW_TOKEN }}
+        run: python3 scripts/run_simulator_preview.py
+      - name: Cleanup simulator
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/duckgram-simulator.txt"; then
+            SIM=$(cat "$RUNNER_TEMP/duckgram-simulator.txt")
+            "$RUNNER_TEMP/preview-tools/node_modules/.bin/serve-sim" --kill "$SIM" || true
+            xcrun simctl shutdown "$SIM" || true
+            xcrun simctl delete "$SIM" || true
+          fi
           security delete-keychain "$RUNNER_TEMP/visualgram-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/profile.plist"
           rm -f "$RUNNER_TEMP/signing-key.pem" "$RUNNER_TEMP/signing-compatible.p12" "$RUNNER_TEMP/native-configuration.json"
