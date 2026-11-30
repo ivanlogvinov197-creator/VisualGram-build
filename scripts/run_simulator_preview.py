@@ -8,6 +8,7 @@ import signal
 import subprocess
 import time
 import urllib.request
+from preview_health import PreviewHealthMonitor
 
 temporary = Path(os.environ["RUNNER_TEMP"])
 udid = (temporary / "duckgram-simulator.txt").read_text().strip()
@@ -44,16 +45,20 @@ def status(state, description, url=None):
 
 def fetch(url):
     request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with urllib.request.urlopen(request, timeout=25) as response:
         return response.read()
 
 
-def check_stream_health():
+def check_stream_health(verify_selection=False):
     # serve-sim 0.1.49 exposes /api and /helper/<udid>/health.
     # /readyz belongs to a different fork and is not supported here.
-    selected = json.loads(fetch("http://127.0.0.1:3200/api"))
-    if not selected or selected.get("device") != udid:
-        raise RuntimeError("Preview server has not attached to the selected Simulator")
+    # /api enumerates host devices and can stall under compilation/capture load.
+    # Verify selection once at startup; use the cheap per-device health route
+    # for periodic checks after that.
+    if verify_selection:
+        selected = json.loads(fetch("http://127.0.0.1:3200/api"))
+        if not selected or selected.get("device") != udid:
+            raise RuntimeError("Preview server has not attached to the selected Simulator")
     health = json.loads(fetch(f"http://127.0.0.1:3200/helper/{udid}/health"))
     if health.get("status") != "ok":
         raise RuntimeError("Simulator helper is unhealthy")
@@ -71,7 +76,7 @@ try:
         if processes[0].poll() is not None:
             raise RuntimeError("Simulator streaming process exited")
         try:
-            check_stream_health()
+            check_stream_health(verify_selection=True)
             ready = True
             break
         except Exception:
@@ -100,10 +105,12 @@ try:
     status("success", "DuckGram Simulator ready for 60 minutes", url)
     print("Authenticated preview is ready", flush=True)
     end = time.monotonic() + 60 * 60
+    monitor = PreviewHealthMonitor(check_stream_health)
     while time.monotonic() < end:
         if any(process.poll() is not None for process in processes):
             raise RuntimeError("Preview process stopped unexpectedly")
-        check_stream_health()
+        if not monitor.poll():
+            print("Transient Simulator health check timeout; retrying", flush=True)
         time.sleep(30)
     status("error", "Preview session expired")
 except BaseException:

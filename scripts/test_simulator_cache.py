@@ -12,9 +12,23 @@ import zipfile
 
 import simulator_cache as cache
 from prepare_preview_simulator import runtime_candidates
+from preview_health import PreviewHealthMonitor
 
 
 class SimulatorCacheTests(unittest.TestCase):
+    def test_transient_health_failure_recovers(self):
+        with patch("builtins.print"):
+            check = unittest.mock.Mock(side_effect=[TimeoutError(), None, TimeoutError(), None])
+            monitor = PreviewHealthMonitor(check)
+            self.assertEqual([monitor.poll() for _ in range(4)], [False, True, False, True])
+
+    def test_persistent_health_failure_stops_session(self):
+        monitor = PreviewHealthMonitor(unittest.mock.Mock(side_effect=TimeoutError()))
+        self.assertFalse(monitor.poll())
+        self.assertFalse(monitor.poll())
+        with self.assertRaises(RuntimeError):
+            monitor.poll()
+
     def test_hardware_specific_runtime_cannot_shadow_general_runtime(self):
         prefix = "com.apple.CoreSimulator.SimRuntime."
         values = [{"identifier": prefix + name, "version": version, "isAvailable": available}
