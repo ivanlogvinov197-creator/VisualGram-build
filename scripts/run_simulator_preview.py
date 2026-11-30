@@ -8,7 +8,6 @@ import signal
 import subprocess
 import time
 import urllib.request
-import zipfile
 
 temporary = Path(os.environ["RUNNER_TEMP"])
 udid = (temporary / "duckgram-simulator.txt").read_text().strip()
@@ -18,8 +17,9 @@ if len(token) < 32:
 serve = temporary / "preview-tools/node_modules/.bin/serve-sim"
 install = temporary / "simulator-app"
 install.mkdir()
-with zipfile.ZipFile(temporary / "simulator-artifacts/Telegram.ipa") as archive:
-    archive.extractall(install)
+# Preserve executable modes and framework symlinks from the Apple bundle.
+# Python's ZipFile.extractall does not restore Unix executable permissions.
+subprocess.run(["ditto", "-x", "-k", str(temporary / "simulator-artifacts/Telegram.ipa"), str(install)], check=True)
 app = install / "Payload/Telegram.app"
 with (app / "Info.plist").open("rb") as file:
     info = plistlib.load(file)
