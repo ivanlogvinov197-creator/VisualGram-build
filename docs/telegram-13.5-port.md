@@ -40,3 +40,10 @@ selection code against remote promotion, pinning and pagination regressions.
 
 The sync wrapper prints focused XCTest failure details from Bazel test logs on
 failure, even when Bazel suppresses the complete output for exceeding its limit.
+
+If GitHub fails to allocate the IPA runner while the sync job is already running,
+`resume_sync_run` can compile the IPA in a separate run. The workflow resolves
+the original run's source SHA, checks out that exact commit, runs the complete
+native preflight and release build, and blocks IPA upload until the referenced
+sync job and its actual suite step succeed. The source SHA is checked again
+before publication; this input never treats pending or skipped sync as passing.

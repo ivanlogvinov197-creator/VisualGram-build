@@ -15,6 +15,10 @@ on:
         description: Validate source patches and Swift syntax without compiling IPA
         type: boolean
         default: false
+      resume_sync_run:
+        description: Resume IPA only, using the exact source of an existing sync run
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -24,10 +28,33 @@ jobs:
     if: inputs.simulator_preview != true
     runs-on: xcode-27
     timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout VisualGram patches
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
+
+      - name: Test independent sync validation gate
+        run: python3 scripts/test_sync_validation_gate.py
+
+      - name: Resolve independently validated IPA source
+        if: inputs.resume_sync_run != ''
+        id: sync_source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SYNC_RUN_ID: ${{ inputs.resume_sync_run }}
+        run: |
+          cp scripts/verify_sync_validation.py "$RUNNER_TEMP/verify_sync_validation.py"
+          python3 "$RUNNER_TEMP/verify_sync_validation.py" prepare --run "$SYNC_RUN_ID"
+
+      - name: Checkout exact source under sync validation
+        if: inputs.resume_sync_run != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.sync_source.outputs.source_sha }}
           persist-credentials: false
 
       - name: Checkout pinned official Telegram
@@ -118,6 +145,13 @@ jobs:
           codesign --verify --deep --strict "$RUNNER_TEMP/verify-ipa/Payload/Telegram.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$RUNNER_TEMP/verify-ipa/Payload/Telegram.app/Info.plist")" = "Telegram"
 
+      - name: Verify independent sync result before IPA publication
+        if: inputs.validation_only != true && inputs.resume_sync_run != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SYNC_RUN_ID: ${{ inputs.resume_sync_run }}
+        run: python3 "$RUNNER_TEMP/verify_sync_validation.py" verify --run "$SYNC_RUN_ID"
+
       - name: Encrypt signed IPA for private download
         if: inputs.validation_only != true
         env:
@@ -149,7 +183,7 @@ jobs:
           rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/visualgram-ci.mobileprovision"
 
   sync:
-    if: inputs.simulator_preview != true && inputs.validation_only != true
+    if: inputs.simulator_preview != true && inputs.validation_only != true && inputs.resume_sync_run == ''
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
