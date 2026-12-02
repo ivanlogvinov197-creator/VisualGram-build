@@ -112,6 +112,7 @@ jobs:
           python3 scripts/test_native_paid_stars.py
           python3 scripts/test_native_profile_v2.py telegram-native
           python3 scripts/test_native_chat_list_previews.py telegram-native
+          python3 scripts/test_native_message_counter_timing.py telegram-native
           python3 scripts/test_native_november.py
           python3 scripts/test_native_activation.py
           python3 scripts/test_native_local_accounts.py
@@ -247,6 +248,7 @@ jobs:
           python3 scripts/test_native_paid_stars.py
           python3 scripts/test_native_profile_v2.py telegram-native
           python3 scripts/test_native_chat_list_previews.py telegram-native
+          python3 scripts/test_native_message_counter_timing.py telegram-native
           python3 scripts/test_native_november.py
           python3 scripts/test_native_activation.py
           python3 scripts/test_native_local_accounts.py

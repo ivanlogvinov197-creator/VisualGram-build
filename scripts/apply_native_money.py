@@ -255,6 +255,10 @@ extension PeerInfoScreenNode {
             '                let hasUnreadIncomingGramTransfer = messages.last.map { message in\n                    guard message.id.namespace != Int32.max - 42 else { return false }\n')
 
     list_node = preview.with_name("ChatListNode.swift")
+    # Carry the request's immutable mode with its matching view onto the
+    # processing queue, rather than reading self.isUnreadOnly across queues.
+    replace(list_node, 'request -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in', 'request -> Signal<(ChatListNodeViewUpdate, ChatListFilter?, Bool), NoError> in')
+    replace(list_node, 'return (update, listLocation.filter)', 'return (update, listLocation.filter, request.unreadOnly)')
     replace(list_node, '        let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,\n', '''        let localPreviews: Signal<[EnginePeer.Id: VisualGramChatListPreview], NoError>
         if case .chatList = mode, case .chatList = location {
             localPreviews = VisualGramLocalAppearance.shared.changes
@@ -298,8 +302,8 @@ extension PeerInfoScreenNode {
         let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,
 ''')
     replace(list_node, '            chatListViewUpdate,\n            self.statePromise.get(),', '            chatListAndPreviews,\n            self.statePromise.get(),')
-    replace(list_node, 'contacts, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState) -> Signal<ChatListNodeListViewTransition, NoError> in\n            let (update, filter) = updateAndFilter', 'contacts, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState) -> Signal<ChatListNodeListViewTransition, NoError> in\n            let ((update, filter), localPreviews) = updateAndFilter')
-    replace(list_node, 'accountPeerId: accountPeerId, isMainTab: innerIsMainTab)\n', 'accountPeerId: accountPeerId, isMainTab: innerIsMainTab, localPreviews: localPreviews, includeLocalOnlyChats: (filter == nil || filter == .allChats) && location == .chatList(groupId: .root) && !isSideList)\n')
+    replace(list_node, 'contacts, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState) -> Signal<ChatListNodeListViewTransition, NoError> in\n            let (update, filter) = updateAndFilter', 'contacts, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState) -> Signal<ChatListNodeListViewTransition, NoError> in\n            let ((update, filter, unreadOnly), localPreviews) = updateAndFilter')
+    replace(list_node, 'accountPeerId: accountPeerId, isMainTab: innerIsMainTab)\n', 'accountPeerId: accountPeerId, isMainTab: innerIsMainTab, localPreviews: localPreviews, includeLocalOnlyChats: (filter == nil || filter == .allChats) && location == .chatList(groupId: .root) && !isSideList && !unreadOnly)\n')
 
     list_entries = preview.with_name("ChatListNodeEntries.swift")
     replace(list_entries, 'public func chatListNodeEntriesForView(', '''public struct VisualGramChatListPreview {

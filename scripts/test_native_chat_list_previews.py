@@ -5,6 +5,39 @@ import subprocess
 import tempfile
 
 
+def verify_unread_guards(legacy, native):
+    for token in (
+        "request -> Signal<(ChatListNodeViewUpdate, ChatListFilter?, Bool), NoError>",
+        "return (update, listLocation.filter, request.unreadOnly)",
+        "let ((update, filter, unreadOnly), localPreviews) = updateAndFilter",
+        "includeLocalOnlyChats: (filter == nil || filter == .allChats) && location == .chatList(groupId: .root) && !isSideList && !unreadOnly)",
+    ):
+        if token not in legacy:
+            raise AssertionError("legacy unread-only request boundary missing: " + token)
+    if "includeLocalOnlyChats: (viewFilter == nil || viewFilter == .allChats) && location == .chatList(groupId: .root) && !isSideList && !request.unreadOnly)" not in native:
+        raise AssertionError("native unread-only request boundary missing")
+
+
+def unread_guard_test(root):
+    legacy = (root / "submodules/ChatListUI/Sources/Node/ChatListNode.swift").read_text(encoding="utf-8")
+    native = (root / "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2PageData.swift").read_text(encoding="utf-8")
+    verify_unread_guards(legacy, native)
+    for token in ("ChatListFilter?, Bool", "listLocation.filter, request.unreadOnly", "filter, unreadOnly", "&& !unreadOnly"):
+        try:
+            verify_unread_guards(legacy.replace(token, "REMOVED_UNREAD_GUARD", 1), native)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("legacy unread regression escaped guard: " + token)
+    try:
+        verify_unread_guards(legacy, native.replace("&& !request.unreadOnly", "", 1))
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("native unread regression escaped guard")
+    print("PASS immutable unread-only mode in both feeds; five negative mutations rejected")
+
+
 def fixture(root):
     entries = (root / "submodules/ChatListUI/Sources/Node/ChatListNodeEntries.swift").read_text(encoding="utf-8")
     start = entries.index("public struct VisualGramChatListPreview {")
@@ -93,6 +126,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     args = parser.parse_args()
+    unread_guard_test(args.root)
     with tempfile.TemporaryDirectory(prefix="duckgram-chat-list-previews-") as folder:
         source = Path(folder) / "main.swift"
         binary = Path(folder) / "preview-selection"

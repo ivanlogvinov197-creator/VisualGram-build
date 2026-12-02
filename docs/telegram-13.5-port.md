@@ -47,3 +47,13 @@ the original run's source SHA, checks out that exact commit, runs the complete
 native preflight and release build, and blocks IPA upload until the referenced
 sync job and its actual suite step succeed. The source SHA is checked again
 before publication; this input never treats pending or skipped sync as passing.
+
+CI uncovered a race in the upstream screen-counter test harness: its fixed sleep
+could finish before the serial queue started the show timer. The sync wrapper
+temporarily makes the `shown` helper await the actual matching route callback
+with a bounded deadline, retaining every original assertion. Production
+`MessageCounterScreens` is unchanged. The test source and Simulator runner
+definition are restored in `finally`. A host Swift regression exercises the
+actual production class under delayed queue scheduling and rejects a missing
+callback. Legacy unread-only mode also carries the immutable request flag so
+promoted read chats are excluded, matching the V2 boundary.
