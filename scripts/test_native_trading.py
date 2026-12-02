@@ -188,7 +188,7 @@ if case let .unique(value) = purchases.appearance(accountId: b).gifts.last!.gift
 assert(purchases.appearance(accountId: b).gifts.last?.purchaseStars == 40)
 assert(purchases.appearance(accountId: a).stars == previousUpgradeBalance - 40)
 assert(purchases.appearance(accountId: a).starsHistory?.last?.amount == -25)
-assert(purchases.appearance(accountId: a).starsHistory?.last?.title == "РЈР»СѓС‡С€РµРЅРёРµ РїРѕРґР°СЂРєР°")
+assert(purchases.appearance(accountId: a).starsHistory?.last?.title == "Улучшение подарка")
 let transferredPurchase = store.appearance(accountId: c).gifts.first { $0.isHistoryOnly != true }!
 assert(transferredPurchase.purchaseStars == 50 && transferredPurchase.purchaseBuyerId == 30)
 let hidden = receivedBears[0]
