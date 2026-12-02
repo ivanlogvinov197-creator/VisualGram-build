@@ -301,8 +301,8 @@ def apply_wallet_dashboard(ui):
                 self.scrollView.bounds = bounds
             }
 """)
-    replace(sheet, "                var targetPosition = self.scrollView.center.y + delta + 6.0", """                let distance = self.lockedDismissalBounds == nil ? delta : max(0.0, delta)
-                var targetPosition = self.scrollView.center.y + distance + 6.0""")
+    replace(sheet, "                var targetPosition = self.scrollView.center.y + delta + 6.0", """                let dismissalDistance = self.lockedDismissalBounds == nil ? delta : max(0.0, delta)
+                var targetPosition = self.scrollView.center.y + dismissalDistance + 6.0""")
     replace(sheet, "y: targetPosition), completion: { _ in", "y: targetPosition), beginFromCurrentState: self.lockedDismissalBounds != nil, completion: { _ in")
 
     history_item = wallet / "WalletTransactionItemComponent/Sources/WalletTransactionItemComponent.swift"

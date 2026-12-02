@@ -78,6 +78,7 @@ jobs:
           python3 scripts/test_native_upgrade.py
           python3 scripts/test_native_trading.py
           python3 scripts/test_native_purchase_boundary.py telegram-native
+          python3 scripts/test_native_sheet_dismissal.py telegram-native
           python3 scripts/test_native_privacy_13_5.py telegram-native
           python3 scripts/test_native_gift_flow.py
           python3 scripts/test_native_stars_history.py
