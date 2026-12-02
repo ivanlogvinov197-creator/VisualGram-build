@@ -11,6 +11,7 @@ def source(root):
     end = sheet.index("                let transition = ContainedViewLayoutTransition.animated", start)
     calculations = sheet[start:end]
     return '''import Foundation
+import CoreGraphics
 struct ScrollView {
     var contentOffset = CGPoint.zero
     var contentInsetTop: CGFloat = 0
