@@ -51,19 +51,19 @@ public enum StarGift: Codable, Equatable {
         public struct Availability: Codable, Equatable { let issued: Int32; let total: Int32 }
         public enum Attribute: Codable, Equatable {
             public enum AttributeType { case model, pattern, backdrop, originalInfo }
-            case model(String, Int, Int32, Bool), pattern(Int), backdrop(Int)
+            case model(String, Int, Int32, Bool), pattern(Int), backdrop(Int), originalInfo(senderPeerId: EnginePeer.Id?, recipientPeerId: EnginePeer.Id?, date: Int32, text: String, entities: [MessageTextEntity]?)
             static func model(_ id: Int) -> Self { .model("Model", id, 1, false) }
             var attributeType: AttributeType {
-                switch self { case .model: return .model; case .pattern: return .pattern; case .backdrop: return .backdrop }
+                switch self { case .model: return .model; case .pattern: return .pattern; case .backdrop: return .backdrop; case .originalInfo: return .originalInfo }
             }
         }
         let id: Int64; let giftId: Int64; let title: String; let number: Int32; let slug: String
         let owner: Owner?; let attributes: [Attribute]; let availability: Availability
         let giftAddress: String?; let resellAmounts: [CurrencyAmount]?; let resellForTonOnly: Bool
         let releasedBy: EnginePeer.Id?; let valueAmount: Int64?; let valueCurrency: String?; let valueUsdAmount: Int64?
-        public struct Flags: OptionSet, Codable { public let rawValue: Int32; public init(rawValue: Int32) { self.rawValue = rawValue }; public static let isBurned = Flags(rawValue: 2) }
+        public struct Flags: OptionSet, Codable { public let rawValue: Int32; public init(rawValue: Int32) { self.rawValue = rawValue }; public static let isThemeAvailable = Flags(rawValue: 1); public static let isBurned = Flags(rawValue: 2); public static let isOnchainSale = Flags(rawValue: 4); public static let isFixedSale = Flags(rawValue: 8); public static let isMySale = Flags(rawValue: 16) }
         let flags: Flags; let themePeerId: EnginePeer.Id?; let peerColor: Int?; let hostPeerId: EnginePeer.Id?
-        let minOfferStars: Int64?; let craftChancePermille: Int32?
+        let minOfferStars: Int64?; var minOfferNanotons: Int64? = nil; var feeBps: Int32? = nil; let craftChancePermille: Int32?
     }
     case generic(Gift), unique(UniqueGift)
 }

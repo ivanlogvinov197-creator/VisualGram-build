@@ -28,8 +28,9 @@ final class VisualGramProfileGiftBubbles: UIView, UIGestureRecognizerDelegate {
             ), size: component.avatarSize)
             let top = component.statusBarHeight + radius + 2.0
             let bottom = size.height - radius - 4.0
-            let side = radius + 7.0
-            let horizontalSpace = min(avatar.midX - side, size.width - side - avatar.midX)
+            let left = component.sideInsets.stripLeft + radius + 7.0
+            let right = size.width - component.sideInsets.stripRight - radius - 7.0
+            let horizontalSpace = min(avatar.midX - left, right - avatar.midX)
             let visibility = max(0.0, 1.0 - component.avatarTransitionFraction * 1.8)
             guard avatar.width > 30.0, horizontalSpace > radius, bottom - top > 14.0, visibility > 0.03 else {
                 return nil
@@ -40,7 +41,7 @@ final class VisualGramProfileGiftBubbles: UIView, UIGestureRecognizerDelegate {
                 return nil
             }
             self.avatar = avatar
-            self.travel = CGRect(x: side, y: top, width: size.width - 2.0 * side, height: bottom - top)
+            self.travel = CGRect(x: left, y: top, width: right - left, height: bottom - top)
             self.orbitCenter = CGPoint(x: avatar.midX, y: (orbitBottom + orbitTop) * 0.5)
             self.orbitRadius = CGSize(
                 width: min(horizontalSpace, avatar.width * 1.13 + radius),

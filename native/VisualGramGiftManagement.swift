@@ -367,7 +367,7 @@ public extension VisualGramLocalAppearance {
             availability: template?.availability ?? .init(issued: 0, total: 0), giftAddress: nil, resellAmounts: nil,
             resellForTonOnly: false, releasedBy: generic.releasedBy, valueAmount: nil, valueCurrency: nil,
             valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil,
-            minOfferStars: nil, craftChancePermille: template?.craftChancePermille)
+            minOfferStars: nil, minOfferNanotons: nil, feeBps: nil, craftChancePermille: template?.craftChancePermille)
     }
 
     @discardableResult

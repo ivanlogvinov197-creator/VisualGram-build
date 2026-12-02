@@ -304,6 +304,12 @@ let disabledProfile = VisualGramAppearance(enabled: false, gifts: [previewGift])
 let previewPeers = visualGramChatPreviewPeerIds(accountId: a, profiles: ["10": previewAccount, "50": remoteProfile, "60": disabledProfile])
 assert(previewPeers == Set([20, 30, 40, 50].map { EnginePeer.Id($0) }))
 
+var priced135 = nft(990, grams: nil)
+priced135.minOfferNanotons = 987000000
+priced135.feeBps = 200
+let repriced135 = VisualGramLocalAppearance().giftForLocalPurchase(accountId: .init(10), gift: priced135, starsPerGram: 100)
+assert(repriced135.minOfferNanotons == 987000000 && repriced135.feeBps == 200, "local quote clone dropped 13.5 terms")
+
 print("PASS: GRAM precision, overflow, local transfers, editable balance history, strict quote currency, stale/insufficient balance, persistence; craft consumption, retained history, unlock date, owner and replay guards")
 '''
 

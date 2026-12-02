@@ -1,0 +1,26 @@
+# DuckGram on Telegram 13.5
+
+Upstream: official release-13.5, commit `4334a025cfdfcbf10ed5d98d5f07914797e7c19f`.
+
+The port keeps the existing local appearance store, activation protocol, account
+identity and app bundle configuration. No migration resets user gifts or balances.
+
+Changes include the extracted public PeerInfoData module, current wallet/GRAM
+signals, new gift transfer arguments, cancellable Stars reaction loading, new
+marketplace fields and guards for onchain wallet flows. Modified peer profiles
+retain the integrated profile implementation; unmodified peers keep upstream
+routing. The existing optional DuckGram Profile V2 remains available.
+
+The primary app icon is a multicolour duck SVG matching the supplied reference.
+Its Icon Composer layer no longer uses the monochrome Telegram plane/glass tint.
+Alternate Telegram icons remain available.
+
+Ghost mode is adapted to the persisted thread-read and Lean SyncCore paths in
+13.5, in addition to presence/typing/media/read paths. Local reads must not be
+replayed as network receipts when the mode is disabled later.
+
+Validation is split deliberately: strict clean-source patch application and
+static checks run on Windows; Swift model execution, Apple compiler parsing,
+full release compilation and codesigning run on the GitHub Mac. A successful
+build does not establish device UI or animation correctness; that requires
+actual recorded device/Simulator frames.

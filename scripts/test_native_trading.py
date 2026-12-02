@@ -8,7 +8,7 @@ from test_native_upgrade import STUBS
 def source():
     root = Path(__file__).resolve().parents[1]
     appearance = (root / 'native/VisualGramLocalAppearance.swift').read_text(encoding='utf-8')
-    model = appearance[appearance.index('public struct VisualGramGift:'):appearance.index('    public func displayGift(')] + '}\n'
+    model = appearance[appearance.index('public struct VisualGramGift:'):appearance.index('    public func profileGift(')] + '}\n'
     management = (root / 'native/VisualGramGiftManagement.swift').read_text(encoding='utf-8')
     reference = management[management.index('    static func isLocalReference('):management.index('    // Read-only preview samples')]
     imports = management[management.index('    func addGift('):management.index('    func scheduleGift(')].rstrip().removesuffix('@discardableResult') + '\n'
@@ -20,7 +20,7 @@ def source():
     trading = trading[:trading.index('    func localMarketState(')] + '}\n'
     reordering = management[management.index('    static func orderedOwnedGifts('):management.index('    func chatGifts(')]
     premium_model = appearance[appearance.index('public struct VisualGramPremiumGift:'):appearance.index('public struct VisualGramAppearance:')]
-    return STUBS + model + premium_model + STORE + reordering + reference + imports + upgraded + removals + visibility + '}\n' + trading + CHECKS + PURCHASE_CHECKS + REMOVAL_CHECKS + SELLER_CHECKS + PREMIUM_CHECKS
+    return STUBS + model + premium_model + STORE + reordering + reference + imports + upgraded + removals + visibility + '}\n' + trading + CHECKS + PURCHASE_CHECKS + REMOVAL_CHECKS + SELLER_CHECKS + PREMIUM_CHECKS + ONCHAIN_CHECKS
 
 
 STORE = r'''
@@ -188,7 +188,7 @@ if case let .unique(value) = purchases.appearance(accountId: b).gifts.last!.gift
 assert(purchases.appearance(accountId: b).gifts.last?.purchaseStars == 40)
 assert(purchases.appearance(accountId: a).stars == previousUpgradeBalance - 40)
 assert(purchases.appearance(accountId: a).starsHistory?.last?.amount == -25)
-assert(purchases.appearance(accountId: a).starsHistory?.last?.title == "Улучшение подарка")
+assert(purchases.appearance(accountId: a).starsHistory?.last?.title == "РЈР»СѓС‡С€РµРЅРёРµ РїРѕРґР°СЂРєР°")
 let transferredPurchase = store.appearance(accountId: c).gifts.first { $0.isHistoryOnly != true }!
 assert(transferredPurchase.purchaseStars == 50 && transferredPurchase.purchaseBuyerId == 30)
 let hidden = receivedBears[0]
@@ -260,6 +260,34 @@ assert(offers.count == 4 && offers[0] == copyB.gift, "duplicate NFT identity lea
 print("PASS: overlapping visual NFT copies select the displayed seller and never a random profile")
 '''
 
+
+
+ONCHAIN_CHECKS = r'''
+
+// Telegram 13.5 copied on-chain lots must retain collectible state while
+// displaying only local ownership and local sale actions.
+var importedSale = unique(900, "Onchain-900", ownerId: .init(999))
+importedSale = .init(id: importedSale.id, giftId: importedSale.giftId, title: importedSale.title,
+    number: importedSale.number, slug: importedSale.slug, owner: importedSale.owner,
+    attributes: importedSale.attributes, availability: importedSale.availability,
+    giftAddress: "onchain-address", resellAmounts: nil, resellForTonOnly: true,
+    releasedBy: nil, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil,
+    flags: [.isThemeAvailable, .isBurned, .isOnchainSale, .isFixedSale, .isMySale],
+    themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: 25,
+    minOfferNanotons: 123000000, feeBps: 500, craftChancePermille: nil)
+var copiedSale = VisualGramGift(gift: .unique(importedSale), counterpartyId: nil, date: 100, text: "")
+copiedSale.resaleGrams = 420000000
+if case let .unique(displayed) = copiedSale.displayGift(accountId: .init(10)) {
+    assert(displayed.flags == [.isThemeAvailable, .isBurned], "copied sale leaked server market flags")
+    assert(displayed.owner == .peerId(.init(10)) && displayed.giftAddress == nil)
+    assert(displayed.minOfferNanotons == nil && displayed.feeBps == nil)
+    assert(displayed.resellAmounts?.first?.amount.value == 420000000)
+} else { assertionFailure("gift display changed type") }
+if case let .unique(stored) = copiedSale.gift {
+    assert(stored.minOfferNanotons == 123000000 && stored.feeBps == 500 && stored.flags.contains(.isOnchainSale), "display mutated the imported snapshot")
+}
+
+'''
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='visualgram-trading-') as folder:

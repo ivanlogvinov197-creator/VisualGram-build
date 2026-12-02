@@ -16,8 +16,7 @@ toolchains or private configurations. Changing the build number still invalidate
 version-related build actions as intended.
 
 Preview streaming helpers, tests and documentation can change without rebuilding
-the unchanged app. The original v1 app cache is reused only after comparing all
-of its app input Git blobs against the current revision.
+the unchanged app. Telegram 13.5 starts a new cache namespace through its pinned upstream identity.
 
 Only encrypted archives are uploaded to the GitHub cache service, using the
 existing `IPA_EXPORT_PASSWORD`. No Simulator user data, accounts, keychains,

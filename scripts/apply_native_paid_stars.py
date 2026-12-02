@@ -238,13 +238,13 @@ def apply_paid_stars(root, project):
             self.context.engine.messages.forceSendPendingSendStarsReaction(id: message.id)
         }
 ''')
-    replace(reaction_menu, '''            let _ = (ChatSendStarsScreen.initialData(context: self.context, peerId: message.id.peerId, reactSubject: .message(message.id), topPeers: reactionsAttribute?.topPeers ?? [], completion:''', '''            let peers = reactionsAttribute?.topPeers ?? []
+    replace(reaction_menu, '''            self.sendStarsScreenInitialDataDisposable.set((ChatSendStarsScreen.initialData(context: self.context, peerId: message.id.peerId, reactSubject: .message(message.id), topPeers: reactionsAttribute?.topPeers ?? [], completion:''', '''            let peers = reactionsAttribute?.topPeers ?? []
             if localStars, case let .known(settings) = reactionSettings, settings.starsAllowed == false {
                 self.displaySendReactionRestrictedToast()
                 return
             }
             let displayedPeers = localStars ? store.visualReactionTopPeers(accountId: accountId, messageId: message.id, existing: peers) : peers
-            let _ = (ChatSendStarsScreen.initialData(context: self.context, peerId: message.id.peerId, reactSubject: .message(message.id), topPeers: displayedPeers, visualReactionId: localStars ? message.id : nil, completion:''')
+            self.sendStarsScreenInitialDataDisposable.set((ChatSendStarsScreen.initialData(context: self.context, peerId: message.id.peerId, reactSubject: .message(message.id), topPeers: displayedPeers, visualReactionId: localStars ? message.id : nil, completion:''')
     replace(reaction_menu, '                let _ = self.context.engine.messages.sendStarsReaction(id: message.id, count: Int(amount), privacy: privacy).startStandalone()\n', '''                if localStars { return }
                 let _ = self.context.engine.messages.sendStarsReaction(id: message.id, count: Int(amount), privacy: privacy).startStandalone()
 ''')

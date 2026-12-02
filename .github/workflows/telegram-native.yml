@@ -23,7 +23,7 @@ jobs:
   native:
     if: inputs.simulator_preview != true
     runs-on: xcode-27
-    timeout-minutes: 180
+    timeout-minutes: 360
     steps:
       - name: Checkout VisualGram patches
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: TelegramMessenger/Telegram-iOS
-          ref: 24638bc69bd083981b178dd1e7f921eebbf7fc46
+          ref: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
           path: telegram-native
           submodules: recursive
           fetch-depth: 1
@@ -77,6 +77,8 @@ jobs:
           python3 scripts/test_native_collection_import.py
           python3 scripts/test_native_upgrade.py
           python3 scripts/test_native_trading.py
+          python3 scripts/test_native_purchase_boundary.py telegram-native
+          python3 scripts/test_native_privacy_13_5.py telegram-native
           python3 scripts/test_native_gift_flow.py
           python3 scripts/test_native_stars_history.py
           python3 scripts/test_native_paid_stars.py
@@ -190,7 +192,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelegramMessenger/Telegram-iOS
-          ref: 24638bc69bd083981b178dd1e7f921eebbf7fc46
+          ref: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
           path: telegram-native
           submodules: recursive
           fetch-depth: 1

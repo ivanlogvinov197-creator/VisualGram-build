@@ -66,9 +66,12 @@ def apply_revision(root):
         'submodules/TelegramUI/Components/Stars/StarsBalanceOverlayComponent/Sources/StarsBalanceOverlayComponent.swift'
     ]:
         path = root / relative
-        replace(path, 'if let starsContext = component.context.starsContext, let tonContext = component.context.tonContext {', 'do {')
+        if 'GiftStoreScreen' in relative:
+            replace(path, 'if let starsContext = component.context.starsContext {', 'do {')
+        else:
+            replace(path, 'if let starsContext = component.context.starsContext, let tonContext = component.context.tonContext {', 'do {')
+            replace(path, 'component.tonBalance ?? (tonContext.state |> map { $0?.balance.value ?? 0 })', 'component.tonBalance ?? ((component.context.tonContext?.state ?? .single(nil)) |> map { $0?.balance.value ?? 0 })')
         replace(path, 'starsContext.state,', 'component.context.starsContext?.state ?? .single(nil),')
-        replace(path, 'tonContext.state,', 'component.context.tonContext?.state ?? .single(nil),')
         # Local Stars remain available while the real balance/TON is loading.
         local_condition = 'localBalance.enabled' if 'GiftStoreScreen' in relative else 'component.peerId == component.context.account.peerId && localBalance.enabled'
         replace(path, '            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }\n', f'''            let localBalance = VisualGramLocalAppearance.shared.appearance(accountId: component.context.account.peerId)
@@ -92,4 +95,4 @@ def apply_revision(root):
 ''')
     replace(gift, '            if state.isVisualGramGift {\n                incoming = state.visualGramCanManage\n', '            if state.visualGramCatalogPurchase {\n                incoming = false\n                isMyOwnedUniqueGift = false\n                isMyHostedUniqueGift = false\n                isChannelGift = false\n                canGiftUpgrade = false\n                canUpgrade = false\n            } else if state.isVisualGramGift {\n                incoming = state.visualGramCanManage\n')
     replace(gift, 'if uniqueGift.resellForTonOnly {\n', 'if uniqueGift.resellForTonOnly && !state.visualGramCatalogPurchase {\n')
-    replace(gift, '            } else if !incoming, let resellAmount, !isMyOwnedUniqueGift {\n', '            } else if (!incoming || state.visualGramCatalogPurchase), let resellAmount, !isMyOwnedUniqueGift {\n')
+    replace(gift, '            } else if !incoming, let resellAmount, !isMyOwnedUniqueGift, !isMyWalletGift {\n', '            } else if (!incoming || state.visualGramCatalogPurchase), let resellAmount, !isMyOwnedUniqueGift, !isMyWalletGift {\n')

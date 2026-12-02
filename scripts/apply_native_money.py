@@ -124,27 +124,11 @@ def apply_money(root, project):
     replace(history, '                    associatedData: associatedData,\n                    updatingMedia: updatingMedia,', '                    associatedData: associatedData,\n                    visualGramPeer: visualGramPeer,\n                    updatingMedia: updatingMedia,')
     replace(history, 'let isEmpty = transition.historyView.originalView.entries.isEmpty || loadState == .empty(.botInfo)', 'let isEmpty = loadState == .empty(.botInfo) || (transition.historyView.originalView.entries.isEmpty && !transition.historyView.filteredEntries.contains { entry in\n                if case let .MessageEntry(message, _, _, _, _, _) = entry { return message.id.namespace == Int32.max - 42 }\n                return false\n            })', expected=2)
 
+    # Telegram 13.5 already restores Contacts as a native tab and distinguishes
+    # navigation mode itself. Keep DuckGram's Contacts tab even with News shown.
     root_controller = ui / "Sources/TelegramRootController.swift"
-    replace(root_controller, '        let newsController = NewsScreen(context: self.context)\n        \n        var controllers: [ViewController] = []', """        let newsController = NewsScreen(context: self.context)
-        let contactsController = ContactsController(context: self.context)
-        contactsController.isTab = true
-        self.contactsController = contactsController
-
-        var controllers: [ViewController] = [contactsController]""")
-    replace(root_controller, '        var controllers: [ViewController] = []\n        if showCallsTab {', '        var controllers: [ViewController] = []\n        if let contactsController = self.contactsController {\n            controllers.append(contactsController)\n        }\n        if showCallsTab {')
-    replace(root_controller, '        if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {\n            rootTabController.selectedIndex = index\n        }\n        \n        let contactsController = ContactsController(context: self.context)\n        self.contactsController = contactsController\n        self.pushViewController(contactsController)', '        if let index = rootTabController.controllers.firstIndex(where: { $0 is ContactsController }) {\n            rootTabController.selectedIndex = index\n        }')
-    replace(root_controller, '    /// Contacts has no tab: the Settings tab, with the screen Settings ▸ Contacts pushes over it.\n', '')
-    contacts = root / "submodules/ContactListUI/Sources/ContactsController.swift"
-    replace(contacts, 'public class ContactsController: ViewController {\n', 'public class ContactsController: ViewController {\n    public var isTab = false\n')
-    replace(contacts, '        self.title = self.presentationData.strings.Contacts_Title\n', """        self.title = self.presentationData.strings.Contacts_Title
-        self.tabBarItem.title = self.title
-        let icon = UIImage(bundleImageName: "Chat List/Tabs/IconContacts")
-        self.tabBarItem.image = icon
-        self.tabBarItem.selectedImage = icon
-        self.tabBarItem.animationName = self.presentationData.reduceMotion ? nil : "TabContacts"
-""", expected=2)
-    contacts_node = root / "submodules/ContactListUI/Sources/ContactsControllerNode.swift"
-    replace(contacts_node, '        let backPressed: (() -> Void)? = { [weak self] in\n', '        let backPressed: (() -> Void)? = self.controller?.isTab == true ? nil : { [weak self] in\n')
+    replace(root_controller, '        if !showNewsTab {\n            controllers.append(contactsController)\n        }', '        controllers.append(contactsController)')
+    replace(root_controller, '        if !showNewsTab {\n            controllers.append(self.contactsController!)\n        }', '        controllers.append(self.contactsController!)')
 
     peer_info = ui / "Components/PeerInfo/PeerInfoScreen/Sources"
     menu = peer_info / "PeerInfoScreenPerformButtonAction.swift"
@@ -237,7 +221,7 @@ extension PeerInfoScreenNode {
     replace(transfer_bubble, '        maxDecimalPositions: 3,\n        formatString: strings.Currency_Grams',
             '        maxDecimalPositions: message.id.namespace == Int32.max - 42 ? 9 : 3,\n        formatString: strings.Currency_Grams')
     chat = ui / "Sources/ChatController.swift"
-    replace(chat, '                        case let .gramTransfer(amount, peerAddress, transactionId, messageComment, commentEncrypted):\n', '''                        case let .gramTransfer(amount, peerAddress, transactionId, messageComment, commentEncrypted):
+    replace(chat, '                        case let .gramTransfer(amount, peerAddress, transactionId, messageComment, commentEncrypted, _):\n', '''                        case let .gramTransfer(amount, peerAddress, transactionId, messageComment, commentEncrypted, _):
                             if message.id.namespace == Int32.max - 42 {
                                 let incoming = message.flags.contains(.Incoming)
                                 let peer = message.peers[message.id.peerId].flatMap(EnginePeer.init)
@@ -383,7 +367,7 @@ func chatListNodeEntriesForView(''')
     replace(animation, '            let matches: Bool\n', '''            if message.id.namespace == Int32.max - 42 {
                 return message.media.contains { media in
                     guard let action = media as? TelegramMediaAction,
-                          case let .gramTransfer(_, _, transactionId, _, _) = action.action else { return false }
+                          case let .gramTransfer(_, _, transactionId, _, _, _) = action.action else { return false }
                     return transactionId == self.operationId
                 }
             }

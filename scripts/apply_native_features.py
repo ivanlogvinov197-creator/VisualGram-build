@@ -8,7 +8,8 @@ from prepare_native import replace
 
 
 def apply(root, project):
-    shutil.copyfile(project / "native/VisualGramLogo.svg", root / "Telegram/Telegram-iOS/Telegram.icon/Assets/Plane.svg")
+    from apply_native_icon import apply_icon
+    apply_icon(root, project)
     core = root / "submodules/TelegramCore/Sources"
     peer = root / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen"
     shutil.copyfile(project / "native/VisualGramLocalAppearance.swift", core / "VisualGramLocalAppearance.swift")
@@ -24,19 +25,19 @@ def apply(root, project):
     shutil.copyfile(project / "native/VisualGramGiftDelivery.swift", root / "submodules/TelegramUI/Sources/VisualGramGiftDelivery.swift")
     account_context = root / "submodules/TelegramUI/Sources/AccountContext.swift"
     replace(account_context, '    private var experimentalUISettingsDisposable: Disposable?\n', '    private var experimentalUISettingsDisposable: Disposable?\n    private var visualGramGiftDelivery: VisualGramGiftDelivery?\n')
-    replace(account_context, '        }\n    }\n\n    deinit {\n        if self.walletContext != nil {', '        }\n        if !temp { self.visualGramGiftDelivery = VisualGramGiftDelivery(context: self) }\n    }\n\n    deinit {\n        if self.walletContext != nil {')
+    replace(account_context, '        }\n    }\n\n    deinit {\n        MessageWidgetAppConfiguration.set(nil, owner: self.messageWidgetSwitchesOwner)', '        }\n        if !temp { self.visualGramGiftDelivery = VisualGramGiftDelivery(context: self) }\n    }\n\n    deinit {\n        MessageWidgetAppConfiguration.set(nil, owner: self.messageWidgetSwitchesOwner)')
     replace(account_context, '        self.experimentalUISettingsDisposable?.dispose()\n', '        self.experimentalUISettingsDisposable?.dispose()\n        self.visualGramGiftDelivery?.stop()\n')
     replace(peer / "BUILD", '    deps = [\n', '    deps = [\n        "//submodules/TelegramUI/Components/Gifts/GiftOptionsScreen",\n')
 
-    data = peer / "Sources/PeerInfoData.swift"
-    replace(data, '    let peer: EnginePeer?\n    let chatPeer:', '    let serverPeer: EnginePeer?\n    var peer: EnginePeer?\n    let chatPeer:')
-    replace(data, '    let cachedData: EngineCachedPeerData?\n    let firstWelcomeMessageText:', '    let serverCachedData: EngineCachedPeerData?\n    var cachedData: EngineCachedPeerData?\n    let firstWelcomeMessageText:')
-    replace(data, '    let availablePanes: [PeerInfoPaneKey]\n', '    let serverAvailablePanes: [PeerInfoPaneKey]\n    var availablePanes: [PeerInfoPaneKey]\n')
+    data = peer.parent / "PeerInfoData/Sources/PeerInfoData.swift"
+    replace(data, '    public let peer: EnginePeer?\n    public let chatPeer:', '    public let serverPeer: EnginePeer?\n    public var peer: EnginePeer?\n    public let chatPeer:')
+    replace(data, '    public let cachedData: EngineCachedPeerData?\n    public let firstWelcomeMessageText:', '    public let serverCachedData: EngineCachedPeerData?\n    public var cachedData: EngineCachedPeerData?\n    public let firstWelcomeMessageText:')
+    replace(data, '    public let availablePanes: [PeerInfoPaneKey]\n', '    public let serverAvailablePanes: [PeerInfoPaneKey]\n    public var availablePanes: [PeerInfoPaneKey]\n')
     replace(data, '        self.peer = peer\n        self.chatPeer', '        self.serverPeer = peer\n        self.peer = peer\n        self.chatPeer')
     replace(data, '        self.cachedData = cachedData\n        self.firstWelcomeMessageText', '        self.serverCachedData = cachedData\n        self.cachedData = cachedData\n        self.firstWelcomeMessageText')
     replace(data, '        self.availablePanes = availablePanes\n', '        self.serverAvailablePanes = availablePanes\n        self.availablePanes = availablePanes\n')
     source = data.read_text(encoding="utf-8")
-    signature = '    init(\n        peer: EnginePeer?,\n'
+    signature = '    public init(\n        peer: EnginePeer?,\n'
     start = source.index(signature)
     end = source.index('    ) {', start)
     parameters = re.findall(r'^        (\w+):', source[start:end], re.MULTILINE)
@@ -44,7 +45,7 @@ def apply(root, project):
         raise ValueError("PeerInfoScreenData constructor changed")
     original = {"peer": "serverPeer", "cachedData": "serverCachedData", "availablePanes": "serverAvailablePanes"}
     arguments = ',\n'.join(f'            {name}: self.{original.get(name, name)}' for name in parameters)
-    copy = '    func visualGramCopy() -> PeerInfoScreenData {\n        return PeerInfoScreenData(\n' + arguments + '\n        )\n    }\n\n'
+    copy = '    public func visualGramCopy() -> PeerInfoScreenData {\n        return PeerInfoScreenData(\n' + arguments + '\n        )\n    }\n\n'
     replace(data, signature, copy + signature)
 
     screen = peer / "Sources/PeerInfoScreen.swift"
@@ -357,6 +358,8 @@ private func visualGramGiftHasPremium(context: AccountContext) -> Bool {
     apply_privacy(root)
     from apply_native_statistics import apply_statistics
     apply_statistics(root)
+    from apply_native_routing_13_5 import apply_routing_13_5
+    apply_routing_13_5(root)
 
 
 if __name__ == "__main__":

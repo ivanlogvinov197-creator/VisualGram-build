@@ -248,7 +248,7 @@ def apply_wallet_dashboard(ui):
     replace(transaction, "        var initialTransactions = initialState?.items.filter(\\.isVisibleInWalletHistory) ?? []", "        var initialTransactions = visualTransactions ?? initialState?.items.filter(\\.isVisibleInWalletHistory) ?? []")
     replace(transaction, "        if let walletContext {\n            initialComponent = AnyComponent(WalletTransactionPagerComponent(", "        if walletContext != nil || visualTransactions != nil {\n            initialComponent = AnyComponent(WalletTransactionPagerComponent(")
     replace(transaction, "                if displayedFee > 0 {", '                if displayedFee > 0 || transaction.id.hasPrefix("duckgram:") {')
-    replace(transaction, "            if isSelfTransfer || (transaction.direction == .outgoing && !transaction.gasless), let feeComponent {", '            if transaction.id.hasPrefix("duckgram:") || isSelfTransfer || (transaction.direction == .outgoing && !transaction.gasless), let feeComponent {')
+    replace(transaction, "            } else if isSelfTransfer || (transaction.direction == .outgoing && !transaction.gasless), let feeComponent {", '            } else if transaction.id.hasPrefix("duckgram:") || isSelfTransfer || (transaction.direction == .outgoing && !transaction.gasless), let feeComponent {')
     replace(transaction, "                    willDismiss: {\n                        (controller() as? ViewControllerComponentContainer)?.requestLayout(", """                    willDismiss: {
                         guard !context.component.transaction.id.hasPrefix("duckgram:") else { return }
                         (controller() as? ViewControllerComponentContainer)?.requestLayout(""")
@@ -314,11 +314,9 @@ def apply_wallet_dashboard(ui):
                 subtitleText = displayedDirection == .incoming ? component.strings.Wallet_Transaction_IncomingTransfer : component.strings.Wallet_Transaction_OutgoingTransfer
             }
             if !isServiceTransaction, let peer = transaction.peer.peer {""")
-    replace(history_item, "            case .unsupported:\n                peerTitle = walletTransactionCounterparty(nil, strings: component.strings)", """            case .unsupported:
+    replace(history_item, "            case .unsupported:\n                if transaction.stakingAction != nil, let walletAddress = component.walletAddress {", """            case .unsupported:
                 if transaction.id.hasPrefix("duckgram:topUp:") {
                     peerTitle = component.strings.Wallet_Transaction_Deposit
                 } else if transaction.id.hasPrefix("duckgram:purchase:") || transaction.id.hasPrefix("duckgram:sale:") {
                     peerTitle = component.strings.Stars_Transaction_Gift_Title
-                } else {
-                    peerTitle = walletTransactionCounterparty(nil, strings: component.strings)
-                }""")
+                } else if transaction.stakingAction != nil, let walletAddress = component.walletAddress {""")

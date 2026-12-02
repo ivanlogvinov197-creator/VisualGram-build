@@ -67,20 +67,7 @@ def apply_privacy(root):
     replace(reads, "principalNamespace, value: true, interactive: true", "principalNamespace, value: true, interactive: !viewTracker.hidesOutgoingActivity")
     replace(reads, "principalNamespace, value: false, interactive: true", "principalNamespace, value: false, interactive: synchronize")
     replace(reads, "transaction.applyInteractiveReadMaxIndex(readIndex)", "transaction.applyInteractiveReadMaxIndex(readIndex, synchronize: synchronize)")
-    # Direct readDiscussion and readSavedHistory RPCs in the forum/monoforum chat list.
-    thread_rpc = r"^([ \t]+)(let _ = network\.request\(Api\.functions\.messages\.(?:readDiscussion|readSavedHistory)\([^\n]+\.start\(\))$"
-    contents, changed = re.subn(thread_rpc, r"\1if !viewTracker.hidesOutgoingActivity {\n\1    \2\n\1}", reads.read_text(encoding="utf-8"), flags=re.M)
-    if changed != 6:
-        raise ValueError("Unsupported forum/monoforum read request layout")
-    reads.write_text(contents, encoding="utf-8", newline="\n")
-    reply = reads.with_name("ReplyThreadHistory.swift")
-    replace(reply, "            if let subPeerId {\n                let signal = strongSelf.account.network.request(Api.functions.messages.readSavedHistory",
-            f"""            if {store}.hidesActivity(accountId: strongSelf.account.peerId) {{
-                strongSelf.readDisposable.set(nil)
-                return
-            }}
-            if let subPeerId {{
-                let signal = strongSelf.account.network.request(Api.functions.messages.readSavedHistory""")
+    apply_thread_and_core_reads(root, core, store)
     sync = core / "State/SynchronizePeerReadState.swift"
     replace(sync, "        if !keepsReadState {\n            return confirmSynchronized",
             f"        if !keepsReadState || {store}.hidesActivity(accountId: stateManager.accountPeerId) {{\n            return confirmSynchronized")
@@ -99,19 +86,23 @@ def apply_privacy(root):
 
     # Media and mention workers still complete their local bookkeeping without remote read receipts.
     consume = core / "State/ManagedSynchronizeConsumeMessageContentsOperations.swift"
-    signature = "private func synchronizeConsumeMessageContents(transaction: Transaction, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeConsumeMessageContentsOperation) -> Signal<Void, NoError> {"
+    signature = "private func synchronizeConsumeMessageContents(transaction: Transaction, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeConsumeMessageContentsOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {"
     replace(consume, signature, signature + f"\n    if {store}.hidesActivity(accountId: stateManager.accountPeerId) {{ return .complete() }}")
     mentions = consume.with_name("ManagedConsumePersonalMessagesActions.swift")
-    private_rpc = "network.request(Api.functions.messages.readMessageContents(id: [id.id]))"
-    channel_rpc = "network.request(Api.functions.channels.readMessageContents(channel: inputChannel, id: [id.id]))"
-    private_pattern = r"return " + re.escape(private_rpc) + r"\n[ \t]+\|> map\(Optional.init\)"
-    contents, count = re.subn(private_pattern, lambda match:
-        f"return (localOnly || {store}.hidesActivity(accountId: stateManager.accountPeerId) ? Signal<Api.messages.AffectedMessages?, MTRpcError>.single(nil) : ({private_rpc} |> map(Optional.init)))",
-        mentions.read_text(encoding="utf-8"))
-    if count != 2:
-        raise ValueError("Unsupported private read receipt sites")
-    mentions.write_text(contents, encoding="utf-8", newline="\n")
-    replace(mentions, "return " + channel_rpc, f"return (localOnly || {store}.hidesActivity(accountId: stateManager.accountPeerId) ? Signal<Api.Bool, MTRpcError>.single(.boolTrue) : {channel_rpc})", expected=2)
+    for api, response, expected in (("messages", "Api.messages.AffectedMessages?", 2), ("channels", "Api.Bool", 2)):
+        text = mentions.read_text(encoding="utf-8")
+        pattern = r"return (requestRetryingTransientErrors\(network\.request\(Api\.functions\." + api + r"\.readMessageContents\([^\n]+)"
+        def protect(match):
+            request = match.group(1)
+            if api == "messages":
+                return f"return (localOnly || {store}.hidesActivity(accountId: stateManager.accountPeerId) ? Signal<{response}, MTRpcError>.single(nil) : ({request} |> map(Optional.init)))"
+            return f"return (localOnly || {store}.hidesActivity(accountId: stateManager.accountPeerId) ? Signal<{response}, MTRpcError>.single(.boolTrue) : {request})"
+        if api == "messages":
+            pattern += r"\n[ \t]+\|> map\(Optional.init\)"
+        text, count = re.subn(pattern, protect, text)
+        if count != expected:
+            raise ValueError(f"Unsupported {api} read receipt sites: {count}")
+        mentions.write_text(text, encoding="utf-8", newline="\n")
     for action, function in (("ConsumePersonalMessageAction", "synchronizeConsumeMessageContents"), ("ReadReactionAction", "synchronizeReadMessageReactionsOrPollVotes")):
         replace(mentions, f"if let _ = entry.action as? {action}", f"if let action = entry.action as? {action}")
         replace(mentions, f"{function}(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, id: entry.id)",
@@ -124,6 +115,52 @@ def apply_privacy(root):
         signature = next(line for line in bulk.read_text(encoding="utf-8").splitlines() if line.startswith("private func " + method + "("))
         replace(bulk, signature, signature + f"\n    if {store}.hidesActivity(accountId: stateManager.accountPeerId) {{ return .complete() }}")
     apply_accounts_and_icons(root)
+
+
+def apply_thread_and_core_reads(root, core, store):
+    pending = core / "State/PendingThreadReads.swift"
+    entry = "func addPendingThreadRead(transaction: Transaction, peerId: PeerId, threadId: Int64, maxId: Int32) {"
+    replace(pending, entry, entry + f"\n    guard !{store}.hidesActivity(in: transaction) else {{ return }}")
+    signature = "func managedThreadReadPushes(postbox: Postbox, network: Network, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {"
+    wrapper = """func managedThreadReadPushes(postbox: Postbox, network: Network, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+    return VisualGramLocalAppearance.shared.changes
+    |> mapToSignal { _ -> Signal<Bool, NoError> in
+        return postbox.transaction { transaction in
+            return VisualGramLocalAppearance.shared.hidesActivity(in: transaction)
+        }
+    }
+    |> distinctUntilChanged
+    |> mapToSignal { hidden -> Signal<Void, NoError> in
+        if hidden {
+            // Cancel a running legacy subscription before dropping its persisted
+            // queued marks. Lean-core requests have an independent guard below.
+            stateManager?.showReadStates([:], threads: true)
+            return postbox.transaction { transaction -> Void in
+                transaction.updatePreferencesEntry(key: PreferencesKeys.pendingThreadReads, { _ in
+                    return PreferencesEntry(PendingThreadReads(items: []))
+                })
+            }
+        }
+        return managedVisualGramVisibleThreadReadPushes(postbox: postbox, network: network, stateManager: stateManager)
+    }
+}
+
+private func managedVisualGramVisibleThreadReadPushes(postbox: Postbox, network: Network, stateManager: AccountStateManager?) -> Signal<Void, NoError> {"""
+    replace(pending, signature, wrapper)
+    executors = core / "State/Core/SyncCoreReadStateExecutors.swift"
+    entry = "        host.readStateInFlight(token).set(signal.start(next: { [weak host] answer in"
+    replace(executors, entry, """        let activityProtectedSignal = VisualGramLocalAppearance.shared.hidesActivitySignal(accountId: self.accountPeerId)
+        |> mapToSignal { hidden -> Signal<SyncCoreReadStateAnswer, NoError> in
+            if hidden {
+                // Settle the persisted read operation locally; never retry it
+                // after Ghost mode is disabled. Switching also cancels a running
+                // request subscription before feeding this definite answer.
+                return .single(.failed(error: .definite(code: 0, description: "Local activity privacy")))
+            }
+            return signal
+        }
+        |> take(1)
+        host.readStateInFlight(token).set(activityProtectedSignal.start(next: { [weak host] answer in""")
 
 
 def hide_queued_activity(core, store):
@@ -140,8 +177,9 @@ def hide_queued_activity(core, store):
     for name in ("ConsumePersonalMessageAction", "ReadReactionAction"):
         replace(actions, f"if let _ = to as? {name} {{\n            return true", f"if let other = to as? {name} {{\n            return self.localOnly == other.localOnly")
     for relative, mention_count, reaction_count in (
-        ("State/AccountViewTracker.swift", 1, 1),
-        ("State/ManagedSynchronizeMarkAllUnseenPersonalMessagesOperations.swift", 1, 1),
+        ("State/AccountViewTracker.swift", 0, 1),
+        ("State/ManagedSynchronizeMarkAllUnseenPersonalMessagesOperations.swift", 0, 1),
+        ("State/MessageCounterReadAll.swift", 1, 0),
         ("TelegramEngine/Messages/InstallInteractiveReadMessagesAction.swift", 1, 2),
         ("TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift", 1, 2),
     ):
@@ -157,7 +195,7 @@ def hide_queued_activity(core, store):
             "                        } else if !localOnly {\n                            addSynchronizeConsumeMessageContentsOperation")
     replace(content, "                            if let state = state, let layer = layer, let globallyUniqueId = message.globallyUniqueId {",
             "                            if !localOnly, let state = state, let layer = layer, let globallyUniqueId = message.globallyUniqueId {", expected=2)
-    bulk = core / "State/AccountViewTracker.swift"
+    bulk = core / "State/MessageCounterReadAll.swift"
     for operation in ("addSynchronizeMarkAllUnseenPersonalMessagesOperation", "addSynchronizeMarkAllUnseenReactionsOperation", "addSynchronizeMarkAllUnseenPollVotesOperation"):
         old = next(line for line in bulk.read_text(encoding="utf-8").splitlines() if operation + "(transaction:" in line)
         indent = old[:old.index(operation)]

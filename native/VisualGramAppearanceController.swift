@@ -744,7 +744,7 @@ private final class VisualGramAppearanceActions {
                     availability = value.availability
                     releasedBy = value.releasedBy
                 }
-                let unique = StarGift.UniqueGift(id: Int64.random(in: Int64.min + 1 ..< 0), giftId: familyId, title: title, number: serial, slug: "custom-" + UUID().uuidString, owner: .peerId(target), attributes: attributes, availability: availability, giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: releasedBy, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil)
+                let unique = StarGift.UniqueGift(id: Int64.random(in: Int64.min + 1 ..< 0), giftId: familyId, title: title, number: serial, slug: "custom-" + UUID().uuidString, owner: .peerId(target), attributes: attributes, availability: availability, giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: releasedBy, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, minOfferNanotons: nil, feeBps: nil, craftChancePermille: nil)
                 self.variantsLoad.set((duckGramConfiguredGiftMetadata(account: self.context.account, gift: unique)
                 |> deliverOnMainQueue).start(next: { [weak actions = self] result in
                     guard let actions, actions.targetPeerId == target, VisualGramActivation.shared.hasAccess else { return }

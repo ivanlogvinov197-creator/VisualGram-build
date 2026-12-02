@@ -220,12 +220,11 @@ def apply_november(root, project):
     replace(screen, 'value: self.revenueState?.balances.overallRevenue ?? CurrencyAmount(amount: .zero, currency: .ton),', 'value: (showLocalGrams ? appearance.gramHistory : nil).map { history in CurrencyAmount(amount: StarsAmount(value: history.filter { $0.amount > 0 }.reduce(Int64(0)) { sum, entry in let (next, overflow) = sum.addingReportingOverflow(entry.amount); return overflow ? Int64.max : next }, nanos: 0), currency: .ton) } ?? self.revenueState?.balances.overallRevenue ?? CurrencyAmount(amount: .zero, currency: .ton),')
 
     market = ui / 'Gifts/GiftStoreScreen/Sources/GiftStoreScreen.swift'
-    replace(market, '            let tonBalance = tonContext.currentState?.balance.value ?? 0\n            if tonBalance == 0 {', '            let wallet = VisualGramLocalAppearance.shared.appearance(accountId: component.context.account.peerId)\n            let tonBalance = (wallet.enabled ? wallet.grams : nil) ?? tonContext.currentState?.balance.value ?? 0\n            if tonBalance == 0 && !(wallet.enabled && wallet.grams != nil) {')
-    replace(market, '                let tonBalance = tonState?.balance.value ?? 0\n', '                let wallet = VisualGramLocalAppearance.shared.appearance(accountId: component.context.account.peerId)\n                let tonBalance = (wallet.enabled ? wallet.grams : nil) ?? tonState?.balance.value ?? 0\n')
+    replace(market, '            let tonBalance = self.gramsBalance ?? 0\n            if tonBalance == 0 {', '            let wallet = VisualGramLocalAppearance.shared.appearance(accountId: component.context.account.peerId)\n            let tonBalance = (wallet.enabled ? wallet.grams : nil) ?? self.gramsBalance ?? 0\n            if tonBalance == 0 && !(wallet.enabled && wallet.grams != nil) {')
+    replace(market, '            |> map { [weak self] starsState, tonBalance -> [ContextMenuItem] in\n', '            |> map { [weak self] starsState, tonBalance -> [ContextMenuItem] in\n                let wallet = VisualGramLocalAppearance.shared.appearance(accountId: component.context.account.peerId)\n                let tonBalance = (wallet.enabled ? wallet.grams : nil) ?? tonBalance\n')
 
-    replace(market, '''guard let component = self.component, let starsContext = component.context.starsContext, let tonContext = component.context.tonContext, let controller = self.environment?.controller() else {
+    replace(market, '''guard let component = self.component, let starsContext = component.context.starsContext, let controller = self.environment?.controller() else {
                 return
             }''', '''guard let component = self.component, let controller = self.environment?.controller() else { return }
-            let starsContext = component.context.starsContext ?? component.context.engine.payments.peerStarsContext()
-            let tonContext = component.context.tonContext ?? component.context.engine.payments.peerTonContext()''')
+            let starsContext = component.context.starsContext ?? component.context.engine.payments.peerStarsContext()''')
     replace(screen, '                            actionIsEnabled: true,\n', '                            actionIsEnabled: !showLocalGrams,\n')

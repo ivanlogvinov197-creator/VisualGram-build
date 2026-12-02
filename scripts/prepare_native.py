@@ -5,17 +5,19 @@ import os
 from pathlib import Path
 import re
 
-UPSTREAM_REVISION = "24638bc69bd083981b178dd1e7f921eebbf7fc46"
+UPSTREAM_REVISION = "4334a025cfdfcbf10ed5d98d5f07914797e7c19f"
 
 
 def replace(path, old, new, expected=1):
     source = path.read_text(encoding="utf-8")
     if source.count(old) != expected:
-        raise ValueError(f"Unsupported source layout: {path.name}")
+        raise ValueError(f"Unsupported source layout: {path}: expected {expected}, found {source.count(old)} for {old[:160]!r}")
     path.write_text(source.replace(old, new), encoding="utf-8", newline="\n")
 
 
 def prepare(root):
+    if json.loads((root / "versions.json").read_text(encoding="utf-8")).get("app") != "13.5":
+        raise ValueError("DuckGram patches require the pinned Telegram 13.5 source")
     # A single ad-hoc profile cannot sign Telegram's separate extension targets.
     replace(root / "Telegram/BUILD",
             'name = "disableExtensions",\n    build_setting_default = False,',

@@ -1,7 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <title>VisualGram</title>
-  <g fill="none" stroke="#ffffff" stroke-width="66" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M270 344 L382 682 L494 344"/>
-    <path d="M750 378 C680 303 558 352 558 510 C558 657 681 716 754 638 L754 526 L671 526"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 640 640">
+  <title>DuckGram</title>
+  <rect width="640" height="640" fill="#ffdf2b"/>
+  <ellipse cx="131" cy="300" rx="55" ry="67" transform="rotate(-17 131 300)" fill="#000000"/>
+  <ellipse cx="101" cy="278" rx="14" ry="18" transform="rotate(-17 101 278)" fill="#ffffff"/>
+  <ellipse cx="473" cy="198" rx="55" ry="67" transform="rotate(-17 473 198)" fill="#000000"/>
+  <ellipse cx="441" cy="176" rx="14" ry="18" transform="rotate(-17 441 176)" fill="#ffffff"/>
+  <path d="M185 389 C217 376 251 372 274 349 C290 332 293 302 313 290 C342 270 366 288 390 302 C422 323 446 324 479 312 L520 299 C543 289 560 304 561 327 C565 359 543 389 514 414 C470 454 411 478 350 492 C296 505 246 507 201 490 C173 480 152 465 149 442 C145 418 158 401 185 389 Z" fill="#ff5b1b" stroke="#d53f0b" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M190 435 C243 459 302 462 363 448 C428 433 485 396 526 337" fill="none" stroke="#850d0d" stroke-width="20" stroke-linecap="round"/>
+  <path d="M239 409 C286 395 317 363 329 316" fill="none" stroke="#ffb371" stroke-width="20" stroke-linecap="round"/>
 </svg>

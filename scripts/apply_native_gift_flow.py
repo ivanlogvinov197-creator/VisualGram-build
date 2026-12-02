@@ -121,16 +121,19 @@ swift_library(
     text = shared.read_text(encoding='utf-8')
     start = text.index('        presentTransferAlertImpl = { [weak controller] peer in')
     transfer = text[start:]
-    old = '                                var controllers = navigationController.viewControllers\n                                controllers = controllers.filter { !($0 is ContactSelectionController) }\n'
+    # Telegram 13.5 wraps its native stack edit in an async-profile helper.
+    # Finish local transfers before that helper, instead of returning from its
+    # nested editStack function and continuing the native completion afterwards.
+    old = '                                dismissAlertImpl?()\n\n                                // The stack edit and its follow-ups.'
     if transfer.count(old) != 1:
         raise ValueError('Gift picker completion changed')
-    transfer = transfer.replace(old, '''                                if case let .starGiftTransfer(_, reference, _, _, _, _) = source, VisualGramLocalAppearance.isLocalReference(reference) {
+    transfer = transfer.replace(old, '''                                dismissAlertImpl?()
+                                if case let .starGiftTransfer(_, reference, _, _, _, _, _) = source, VisualGramLocalAppearance.isLocalReference(reference) {
                                     visualGramFinishGift(context: context, peerId: peer.id, controller: controller)
                                     return
                                 }
-                                var controllers = navigationController.viewControllers
-                                controllers = controllers.filter { !($0 is ContactSelectionController) }
-''', 1)
+
+                                // The stack edit and its follow-ups.''', 1)
     shared.write_text(text[:start] + transfer, encoding='utf-8')
     # Local cards receive one explicit confetti effect from the completion helper.
     bubble = root / 'submodules/TelegramUI/Components/Chat/ChatMessageGiftBubbleContentNode/Sources/ChatMessageGiftBubbleContentNode.swift'

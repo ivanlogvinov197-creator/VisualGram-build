@@ -5,7 +5,7 @@ from prepare_native import replace
 
 def apply_channel_settings(root):
     sources = root / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources"
-    data = sources / "PeerInfoData.swift"
+    data = root / "submodules/TelegramUI/Components/PeerInfo/PeerInfoData/Sources/PeerInfoData.swift"
     replace(
         data,
         """        case .channel:

@@ -14,8 +14,8 @@ def apply_trading(root):
             }))
             self.presenceManager = PeerPresenceStatusManager(update: { [weak self] in
 ''')
-    replace(title, '        deinit {\n            self.agentSelectionDisposable.dispose()\n',
-            '        deinit {\n            self.agentSelectionDisposable.dispose()\n            self.visualGramDisposable.dispose()\n')
+    replace(title, '        deinit {\n            self.agentSettingsDisposable.dispose()\n',
+            '        deinit {\n            self.agentSettingsDisposable.dispose()\n            self.visualGramDisposable.dispose()\n')
 
     core = root / 'submodules/TelegramCore/Sources/TelegramEngine/Payments/StarGifts.swift'
     signature = 'func _internal_transferStarGift(account: Account, prepaid: Bool, reference: StarGiftReference, peerId: EnginePeer.Id) -> Signal<Never, TransferStarGiftError> {\n'
@@ -141,7 +141,7 @@ def apply_trading(root):
                 let context = self.context
                 let _ = (context.account.stateManager.contactBirthdays |> take(1) |> deliverOnMainQueue).start(next: { [weak self, weak controller] birthdays in
                     guard let self, let controller else { return }
-                    let picker = context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, gift, VisualGramLocalAppearance.localGiftTransferStars, nil, false), completion: { [weak self, weak controller] peerIds in
+                    let picker = context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, gift, VisualGramLocalAppearance.localGiftTransferStars, nil, false, savedToProfile: true), completion: { [weak self, weak controller] peerIds in
                         guard let self, let recipient = peerIds.first else { return .complete() }
                         guard VisualGramLocalAppearance.shared.transferLocalGift(accountId: context.account.peerId, reference: reference, recipientPeerId: recipient, now: Int32(clamping: Int64(Date().timeIntervalSince1970))) else {
                             self.showAttributeInfo(tag: self.statusTag, text: "Подарок больше не принадлежит этому аккаунту.")
@@ -176,10 +176,10 @@ def apply_trading(root):
             guard !self.isVisualGramGift else { return }
 ''')
     # Do not fetch server payment forms for a local listing or local catalog purchase.
-    replace(screen, '                    if let _ = arguments.resellAmounts, !isOwn {\n', '                    if let _ = arguments.resellAmounts, !isOwn, !self.isVisualGramGift, (!VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).enabled || VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).stars == nil) {\n')
+    replace(screen, '                    if isListed, !isOwn, !gift.flags.contains(.isOnchainSale) {\n', '                    if isListed, !isOwn, !gift.flags.contains(.isOnchainSale), !self.isVisualGramGift, (!VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).enabled || VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).stars == nil) {\n')
 
     buy = root / 'submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewBuyGift.swift'
-    replace(buy, ') {\n    let presentationData = context.sharedContext.currentPresentationData.with { $0 }\n', ') {\n    if visualGramBuyLocalGift(context: context, recipientPeerId: recipientPeerId, gift: uniqueGift, getController: getController, completion: completion) { return }\n    let presentationData = context.sharedContext.currentPresentationData.with { $0 }\n')
+    replace(buy, ') {\n    if uniqueGift.flags.contains(.isOnchainSale) {', ') {\n    if visualGramBuyLocalGift(context: context, recipientPeerId: recipientPeerId, gift: uniqueGift, getController: getController, completion: completion) { return }\n    if uniqueGift.flags.contains(.isOnchainSale) {')
     with buy.open('a', encoding='utf-8') as f:
         f.write(BUY_HELPER)
 
@@ -189,8 +189,23 @@ def apply_trading(root):
     for relative in ['submodules/TelegramUI/Components/Gifts/GiftStoreScreen/Sources/BalanceComponent.swift', 'submodules/TelegramUI/Components/Stars/StarsBalanceOverlayComponent/Sources/StarsBalanceOverlayComponent.swift']:
         balance = root / relative
         text = balance.read_text(encoding='utf-8')
-        text = text.replace('tonContext.state\n', 'tonContext.state,\n' + (' ' * (28 if 'Overlay' in relative else 24)) + 'VisualGramLocalAppearance.shared.changes\n')
-        text = text.replace('starsState, tonState in', 'starsState, tonState, _ in')
+        # 13.5 uses a wallet/revenue GRAM signal in the store and a custom
+        # signal in the overlay. Observe local ledger edits in both paths.
+        signal = 'tonBalance' if 'Overlay' in relative else 'giftGramsBalance(context: component.context)'
+        callback = 'tonBalance' if 'Overlay' in relative else 'gramsBalance'
+        indent = ' ' * (28 if 'Overlay' in relative else 24)
+        marker = indent + signal + '\n'
+        if text.count(marker) != 1:
+            raise ValueError(f'Balance signal changed: {balance}')
+        text = text.replace(marker, indent + signal + ',\n' + indent + 'VisualGramLocalAppearance.shared.changes\n')
+        marker = f'starsState, {callback} in'
+        if text.count(marker) != 1:
+            raise ValueError(f'Balance callback changed: {balance}')
+        text = text.replace(marker, f'starsState, {callback}, _ in')
+        marker = indent + f'self.tonBalance = {callback}'
+        if text.count(marker) != 1:
+            raise ValueError(f'GRAM balance assignment changed: {balance}')
+        text = text.replace(marker, indent + f'self.tonBalance = (appearance.enabled ? appearance.grams : nil) ?? {callback}')
         text = text.replace('self.starsBalance = starsState?.balance.value ?? 0', 'let appearance = VisualGramLocalAppearance.shared.appearance(accountId: component.context.account.peerId)\n' + (' ' * (28 if 'Overlay' in relative else 24)) + 'self.starsBalance = (appearance.enabled ? appearance.stars : nil) ?? starsState?.balance.value ?? 0')
         text = text.replace('presentationStringsFormattedNumber(Int32(self.starsBalance), presentationData.dateTimeFormat.groupingSeparator)', 'formatStarsAmountText(StarsAmount(value: self.starsBalance, nanos: 0), dateTimeFormat: presentationData.dateTimeFormat)')
         text = text.replace('presentationStringsFormattedNumber(Int32(clamping: self.starsBalance), presentationData.dateTimeFormat.groupingSeparator)', 'formatStarsAmountText(StarsAmount(value: self.starsBalance, nanos: 0), dateTimeFormat: presentationData.dateTimeFormat)')

@@ -25,7 +25,7 @@ def identity():
         "xcode": command("xcodebuild", "-version"),
         "os": command("sw_vers", "-productVersion"),
         "arch": command("uname", "-m"),
-        "upstream": "24638bc69bd083981b178dd1e7f921eebbf7fc46",
+        "upstream": "4334a025cfdfcbf10ed5d98d5f07914797e7c19f",
         "configuration": "debug_sim_arm64",
         "format": 1,
     }
@@ -48,13 +48,6 @@ def application_source_identity():
                          if line.split("\t", 1)[1].startswith(("native/", "scripts/apply_native"))
                          or line.endswith("\tscripts/prepare_native.py"))
     current = inputs("HEAD")
-    # Preserve the already populated v1 cache when its app inputs are identical.
-    baseline = "9bbb80ffc71c29cf628fd34cc1b14061566c06bb"
-    exists = subprocess.run(["git", "cat-file", "-e", baseline + "^{commit}"], capture_output=True).returncode == 0
-    if exists:
-        previous = inputs(baseline)
-        if current == previous:
-            return command("git", "rev-parse", baseline + "^{tree}")
     return hashlib.sha256(current.encode()).hexdigest()
 
 

@@ -13,8 +13,7 @@ def apply_stars_history(root, project):
     replace(tabs, '                let timestamp = CACurrentMediaTime()\n', '                if !longTap, strongSelf.controllers[index].tabBarItemTapAction?() == true { return }\n                let timestamp = CACurrentMediaTime()\n')
     root_controller = root / 'submodules/TelegramUI/Sources/TelegramRootController.swift'
     replace(root_controller, '    private let context: AccountContext\n', '    private let context: AccountContext\n    private var visualGramChatsTaps = VisualGramTabTapCounter()\n')
-    replace(root_controller, '        accountSettingsController.parentController = self\n        controllers.append(accountSettingsController)\n', '''        accountSettingsController.parentController = self
-        controllers.append(accountSettingsController)
+    replace(root_controller, '        controllers.append(accountSettingsController)\n', '''        controllers.append(accountSettingsController)
         for controller in controllers {
             controller.tabBarItemTapAction = { [weak self] in
                 self?.visualGramChatsTaps.reset()
@@ -81,7 +80,7 @@ def apply_stars_history(root, project):
     needle = '                    if transferStars > 0, let starsContext = context.starsContext, let starsState = starsContext.currentState {\n'
     if tail.count(needle) != 1:
         raise ValueError('Transfer balance check changed')
-    tail = tail.replace(needle, '''                    if case let .starGiftTransfer(_, reference, _, _, _, _) = source, VisualGramLocalAppearance.isLocalReference(reference) {
+    tail = tail.replace(needle, '''                    if case let .starGiftTransfer(_, reference, _, _, _, _, _) = source, VisualGramLocalAppearance.isLocalReference(reference) {
                         let wallet = VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId)
                         guard wallet.enabled, let balance = wallet.stars, balance >= VisualGramLocalAppearance.localGiftTransferStars else {
                             dismissAlertImpl?()

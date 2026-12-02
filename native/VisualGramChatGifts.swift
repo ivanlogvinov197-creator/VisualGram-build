@@ -83,7 +83,7 @@ public func visualGramChatGiftMessages(accountPeerId ownId: EnginePeer.Id, peer:
         for transfer in appearance.gramHistory ?? [] where transfer.kind == .transfer && transfer.peerId == peerId.toInt64() && includesDate(transfer.date) {
             guard transfer.amount != 0, transfer.amount != Int64.min, !hidden.contains(transfer.id) else { continue }
             let incoming = transfer.amount > 0
-            appendMessage(identifier: transfer.id, date: transfer.date, version: 0, incoming: incoming, author: incoming ? chatPeer : ownPeer, action: .gramTransfer(amount: abs(transfer.amount), peerAddress: VisualGramLocalAppearance.visualWalletAddress(peerId: chatPeer.id), transactionId: transfer.id, comment: transfer.comment, commentEncrypted: false))
+            appendMessage(identifier: transfer.id, date: transfer.date, version: 0, incoming: incoming, author: incoming ? chatPeer : ownPeer, action: .gramTransfer(amount: abs(transfer.amount), peerAddress: VisualGramLocalAppearance.visualWalletAddress(peerId: chatPeer.id), transactionId: transfer.id, comment: transfer.comment, commentEncrypted: false, onrampProviderName: nil))
         }
         for message in appearance.paidChatMessages?[String(peerId.toInt64())] ?? [] where includesDate(message.date) && !hidden.contains(message.id) {
             let attributes = TextEntitiesMessageAttribute(entities: message.entities)
