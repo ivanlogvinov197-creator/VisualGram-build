@@ -296,7 +296,9 @@ jobs:
           brew install openssl@3
           echo "PREVIEW_OPENSSL=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
       - name: Test encrypted Simulator cache helpers
-        run: python3 scripts/test_simulator_cache.py
+        run: |
+          python3 scripts/test_simulator_cache.py
+          python3 scripts/test_simulator_launch.py
       - name: Identify Simulator build
         id: identity
         env:
@@ -413,11 +415,21 @@ jobs:
           rm -f "$RUNNER_TEMP/signing-key.pem" "$RUNNER_TEMP/signing-compatible.p12" "$RUNNER_TEMP/native-configuration.json"
           rm -f "$RUNNER_TEMP/native-signing/profiles/Telegram.mobileprovision"
           rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/visualgram-ci.mobileprovision"
+      - name: Record fresh Simulator startup
+        run: python3 scripts/record_simulator_launch.py
+      - name: Upload Simulator startup recording and frames
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Simulator-UI-proof
+          path: ${{ runner.temp }}/ui-proof/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Run protected browser preview for 60 minutes
         env:
           GH_TOKEN: ${{ github.token }}
           SERVE_SIM_AUTH_TOKEN: ${{ secrets.DUCKGRAM_PREVIEW_TOKEN }}
-        run: python3 scripts/run_simulator_preview.py
+        run: python3 scripts/run_simulator_preview.py --prepared
       - name: Upload first Simulator frame
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

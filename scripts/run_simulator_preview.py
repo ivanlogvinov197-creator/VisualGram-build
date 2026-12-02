@@ -1,4 +1,5 @@
 """Install the simulator build and keep one authenticated browser session alive."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -10,26 +11,35 @@ import time
 import urllib.request
 from preview_health import PreviewHealthMonitor
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--prepared", action="store_true", help="Stream the application already installed and recorded by record_simulator_launch.py")
+args = parser.parse_args()
+
 temporary = Path(os.environ["RUNNER_TEMP"])
 udid = (temporary / "duckgram-simulator.txt").read_text().strip()
 token = os.environ["SERVE_SIM_AUTH_TOKEN"]
 if len(token) < 32:
     raise RuntimeError("Preview access key is missing")
 serve = temporary / "preview-tools/node_modules/.bin/serve-sim"
-install = temporary / "simulator-app"
-install.mkdir()
-# Preserve executable modes and framework symlinks from the Apple bundle.
-# Python's ZipFile.extractall does not restore Unix executable permissions.
-subprocess.run(["ditto", "-x", "-k", str(temporary / "simulator-artifacts/Telegram.ipa"), str(install)], check=True)
-app = install / "Payload/Telegram.app"
-with (app / "Info.plist").open("rb") as file:
-    info = plistlib.load(file)
-if "iPhoneSimulator" not in info.get("CFBundleSupportedPlatforms", []):
-    raise RuntimeError("The build is not an iOS Simulator application")
-subprocess.run(["xcrun", "simctl", "install", udid, str(app)], check=True)
-subprocess.run(["xcrun", "simctl", "launch", udid, info["CFBundleIdentifier"]], check=True)
-time.sleep(5)
-subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", str(temporary / "duckgram-preview-first-frame.png")], check=True)
+if not args.prepared:
+    install = temporary / "simulator-app"
+    install.mkdir()
+    # Preserve executable modes and framework symlinks from the Apple bundle.
+    # Python's ZipFile.extractall does not restore Unix executable permissions.
+    subprocess.run(["ditto", "-x", "-k", str(temporary / "simulator-artifacts/Telegram.ipa"), str(install)], check=True)
+    app = install / "Payload/Telegram.app"
+    with (app / "Info.plist").open("rb") as file:
+        info = plistlib.load(file)
+    if "iPhoneSimulator" not in info.get("CFBundleSupportedPlatforms", []):
+        raise RuntimeError("The build is not an iOS Simulator application")
+    subprocess.run(["xcrun", "simctl", "install", udid, str(app)], check=True)
+    subprocess.run(["xcrun", "simctl", "launch", udid, info["CFBundleIdentifier"]], check=True)
+    time.sleep(5)
+    subprocess.run(["xcrun", "simctl", "io", udid, "screenshot", str(temporary / "duckgram-preview-first-frame.png")], check=True)
+else:
+    manifest = json.loads((temporary / "ui-proof/manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("udid") != udid or not (temporary / "duckgram-preview-first-frame.png").is_file():
+        raise RuntimeError("Prepared preview does not match the recorded Simulator")
 
 def status(state, description, url=None):
     body = {"state": state, "context": "duckgram/simulator", "description": description}

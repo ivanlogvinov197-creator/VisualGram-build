@@ -57,3 +57,10 @@ definition are restored in `finally`. A host Swift regression exercises the
 actual production class under delayed queue scheduling and rejects a missing
 callback. Legacy unread-only mode also carries the immutable request flag so
 promoted read chats are excluded, matching the V2 boundary.
+
+Simulator previews now record the fresh isolated device's SpringBoard and an
+ordinary unsigned-in application launch before streaming begins. The recording,
+two screenshots and capture expectations are uploaded immediately as UI proof;
+no account is created, signed in or activated. This verifies only the installed
+icon and launch screens. Profile layouts and NFT physics still require recorded
+interaction after authentication and are not established by this capture.
