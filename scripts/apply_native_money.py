@@ -265,9 +265,13 @@ extension PeerInfoScreenNode {
                     EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Peer.Peer.init)),
                     EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Messages.ChatListIndex.init)),
                     EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Messages.ChatListGroup.init)),
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId)
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId),
+                    EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Messages.PeerReadCounters.init)),
+                    EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Peer.NotificationSettings.init)),
+                    EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Peer.Presence.init)),
+                    TelegramEngine.EngineData.Item.NotificationSettings.Global()
                 )
-                |> map { peers, indices, groups, accountPeer in
+                |> map { peers, indices, groups, accountPeer, readCounters, notificationSettings, presences, globalSettings in
                     let now = Int32(clamping: Int64(Date().timeIntervalSince1970))
                     var result: [EnginePeer.Id: VisualGramChatListPreview] = [:]
                     for (id, peer) in peers {
@@ -275,8 +279,14 @@ extension PeerInfoScreenNode {
                             accountPeerId: accountPeerId, peer: peer, accountPeer: accountPeer,
                             fromTimestamp: nil, throughTimestamp: now
                         ).max(by: { $0.index < $1.index }) else { continue }
+                        // These rows can represent a remote chat outside the Postbox
+                        // window. Keep its actual unread and notification state.
+                        let isMuted = notificationSettings[id]?._asNotificationSettings().isRemovedFromTotalUnreadCount(default: !globalSettings.privateChats.enabled) ?? !globalSettings.privateChats.enabled
+                        var readState = readCounters[id]
+                        readState?.isMuted = isMuted
                         result[id] = VisualGramChatListPreview(peer: peer, message: message,
-                            hasChatListIndex: (indices[id] ?? nil) != nil, group: groups[id] ?? nil)
+                            serverIndex: indices[id] ?? nil, group: groups[id] ?? nil,
+                            readState: readState, isMuted: isMuted, presence: presences[id] ?? nil)
                     }
                     return result
                 }
@@ -295,14 +305,30 @@ extension PeerInfoScreenNode {
     replace(list_entries, 'public func chatListNodeEntriesForView(', '''public struct VisualGramChatListPreview {
     public let peer: EnginePeer
     public let message: EngineMessage
-    public let hasChatListIndex: Bool
+    public let serverIndex: EngineChatList.Item.Index?
+    public let readState: EnginePeerReadCounters?
+    public let isMuted: Bool
+    public let presence: EnginePeer.Presence?
     public let group: EngineChatList.Group?
 
-    public init(peer: EnginePeer, message: EngineMessage, hasChatListIndex: Bool, group: EngineChatList.Group?) {
+    public init(peer: EnginePeer, message: EngineMessage, serverIndex: EngineChatList.Item.Index?, group: EngineChatList.Group?, readState: EnginePeerReadCounters?, isMuted: Bool, presence: EnginePeer.Presence?) {
         self.peer = peer
         self.message = message
-        self.hasChatListIndex = hasChatListIndex
+        self.serverIndex = serverIndex
+        self.readState = readState
+        self.isMuted = isMuted
+        self.presence = presence
         self.group = group
+    }
+
+    var displayIndex: EngineChatList.Item.Index {
+        let pinningIndex: UInt16?
+        if case let .chatList(index)? = self.serverIndex {
+            pinningIndex = index.pinningIndex
+        } else {
+            pinningIndex = nil
+        }
+        return .chatList(.init(pinningIndex: pinningIndex, messageIndex: self.message.index))
     }
 }
 
@@ -318,11 +344,22 @@ public func chatListNodeEntriesForView(''')
         let lowerBound = view.hasEarlier ? unpinned.first : nil
         let upperBound = view.hasLater ? unpinned.last : nil
         for (id, preview) in localPreviews {
-            let index = EngineChatList.Item.Index.chatList(.init(pinningIndex: nil, messageIndex: preview.message.index))
+            let index = preview.displayIndex
+            // A missing remote chat is inserted only when its local message is
+            // newer than the server's top (including the draft's list date).
+            if let serverIndex = preview.serverIndex {
+                guard case let .chatList(serverChatIndex) = serverIndex,
+                      serverChatIndex.messageIndex < preview.message.index else { continue }
+            }
+            let inWindow: Bool
+            if case let .chatList(chatIndex) = index, chatIndex.pinningIndex != nil {
+                inWindow = !view.hasLater
+            } else {
+                inWindow = (lowerBound.map({ $0 <= index }) ?? !view.hasEarlier)
+                    && (upperBound.map({ index <= $0 }) ?? !view.hasLater)
+            }
             let itemId = ChatListNodeState.ItemId(peerId: id, threadId: nil)
-            guard !existing.contains(id), !preview.hasChatListIndex, preview.group != .archive,
-                  lowerBound.map({ $0 <= index }) ?? !view.hasEarlier,
-                  upperBound.map({ index <= $0 }) ?? !view.hasLater,
+            guard !existing.contains(id), preview.group != .archive, inWindow,
                   !state.pendingRemovalItemIds.contains(itemId), !state.pendingClearHistoryPeerIds.contains(itemId) else { continue }
             visibleLocalOnlyChats.append(preview)
         }
@@ -351,11 +388,11 @@ public func chatListNodeEntriesForView(''')
     replace(list_entries, '    if let hiddenGeneralThread {\n', '''    for preview in visibleLocalOnlyChats {
         let id = preview.peer.id
         result.append(.PeerEntry(.init(
-            index: .chatList(.init(pinningIndex: nil, messageIndex: preview.message.index)),
-            presentationData: state.presentationData, messages: [preview.message], readState: nil,
-            isRemovedFromTotalUnreadCount: false, draftState: nil, mediaDraftContentType: nil,
+            index: offsetPinnedIndex(preview.displayIndex, offset: pinnedIndexOffset),
+            presentationData: state.presentationData, messages: [preview.message], readState: preview.readState,
+            isRemovedFromTotalUnreadCount: preview.isMuted, draftState: nil, mediaDraftContentType: nil,
             peer: EngineRenderedPeer(peerId: id, peers: [id: preview.peer], associatedMedia: [:]), threadInfo: nil,
-            presence: nil, hasUnseenMentions: false, hasUnseenReactions: false, hasUnseenPollVotes: false,
+            presence: preview.presence, hasUnseenMentions: false, hasUnseenReactions: false, hasUnseenPollVotes: false,
             editing: state.editing, hasActiveRevealControls: state.peerIdWithRevealedOptions == .init(peerId: id, threadId: nil),
             selected: state.selectedPeerIds.contains(id),
             inputActivities: state.peerInputActivities?.activities[.init(peerId: id, threadId: nil)],

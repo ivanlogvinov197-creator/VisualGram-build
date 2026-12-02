@@ -14,9 +14,13 @@ def apply_chat_list_v2(root):
                     EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Peer.Peer.init)),
                     EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Messages.ChatListIndex.init)),
                     EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Messages.ChatListGroup.init)),
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId)
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId),
+                    EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Messages.PeerReadCounters.init)),
+                    EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Peer.NotificationSettings.init)),
+                    EngineDataMap(ids.map(TelegramEngine.EngineData.Item.Peer.Presence.init)),
+                    TelegramEngine.EngineData.Item.NotificationSettings.Global()
                 )
-                |> map { peers, indices, groups, accountPeer in
+                |> map { peers, indices, groups, accountPeer, readCounters, notificationSettings, presences, globalSettings in
                     let now = Int32(clamping: Int64(Date().timeIntervalSince1970))
                     var result: [EnginePeer.Id: VisualGramChatListPreview] = [:]
                     for (id, peer) in peers {
@@ -24,8 +28,14 @@ def apply_chat_list_v2(root):
                             accountPeerId: accountPeerId, peer: peer, accountPeer: accountPeer,
                             fromTimestamp: nil, throughTimestamp: now
                         ).max(by: { $0.index < $1.index }) else { continue }
+                        // These rows can represent a remote chat outside the Postbox
+                        // window. Keep its actual unread and notification state.
+                        let isMuted = notificationSettings[id]?._asNotificationSettings().isRemovedFromTotalUnreadCount(default: !globalSettings.privateChats.enabled) ?? !globalSettings.privateChats.enabled
+                        var readState = readCounters[id]
+                        readState?.isMuted = isMuted
                         result[id] = VisualGramChatListPreview(peer: peer, message: message,
-                            hasChatListIndex: (indices[id] ?? nil) != nil, group: groups[id] ?? nil)
+                            serverIndex: indices[id] ?? nil, group: groups[id] ?? nil,
+                            readState: readState, isMuted: isMuted, presence: presences[id] ?? nil)
                     }
                     return result
                 }

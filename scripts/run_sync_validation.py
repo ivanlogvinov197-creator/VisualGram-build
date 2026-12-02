@@ -2,10 +2,33 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 from prepare_preview_simulator import runtime_candidates
+
+
+def print_test_failures(root):
+    """Keep XCTest failures visible even when Bazel suppresses a large test log."""
+    for relative in (
+        "submodules/TelegramCore/TelegramCoreTests",
+        "submodules/TelegramCore/TelegramCoreTestsLeanSyncCore",
+    ):
+        log = root / "bazel-testlogs" / relative / "test.log"
+        if not log.is_file():
+            continue
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        selected = set()
+        for index, line in enumerate(lines):
+            if re.search(r"error:|Test (?:Case|Suite).*failed|failed \(|crash|timed? out|TESTS FAILED", line, re.I):
+                selected.update(range(max(0, index - 2), min(len(lines), index + 4)))
+        print(f"\nState-sync failure details: {relative}", flush=True)
+        # A runner failure can occur before XCTest starts. Retain its final diagnostics too.
+        selected.update(range(max(0, len(lines) - 30), len(lines)))
+        for index in sorted(selected)[-400:]:
+            print(lines[index][:3000], flush=True)
+
 
 root = Path(sys.argv[1]).resolve()
 temporary = Path(os.environ["RUNNER_TEMP"])
@@ -29,5 +52,8 @@ try:
         "test", "--suite", "sync", "--configurationPath", str(temporary / "native-configuration.json"),
         "--codesigningInformationPath", str(temporary / "native-signing"),
     ], cwd=root, check=True)
+except subprocess.CalledProcessError:
+    print_test_failures(root)
+    raise
 finally:
     build.write_bytes(original)

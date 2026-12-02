@@ -29,3 +29,14 @@ Audit follow-up: retrying and in-flight media/mention/reaction/read-all receipts
 now observe Ghost toggles and settle locally after cancellation. CI runs an
 actual SwiftSignalKit retry/cancellation regression and the required upstream
 legacy/Lean state-sync suite on an installed general iOS runtime.
+
+Both native chat-list implementations subscribe to local previews. A local
+message can promote an existing chat from outside the loaded server window;
+its server pin, real unread counters, effective mute and presence are retained.
+Missing rows respect pagination bounds, archive membership and pending removal
+or history clearing. Until the server row loads, secondary draft/unseen badges
+are not reconstructed for these promoted rows. CI executes the installed
+selection code against remote promotion, pinning and pagination regressions.
+
+The sync wrapper prints focused XCTest failure details from Bazel test logs on
+failure, even when Bazel suppresses the complete output for exceeding its limit.
