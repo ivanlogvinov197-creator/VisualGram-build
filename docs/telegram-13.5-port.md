@@ -24,3 +24,8 @@ static checks run on Windows; Swift model execution, Apple compiler parsing,
 full release compilation and codesigning run on the GitHub Mac. A successful
 build does not establish device UI or animation correctness; that requires
 actual recorded device/Simulator frames.
+
+Audit follow-up: retrying and in-flight media/mention/reaction/read-all receipts
+now observe Ghost toggles and settle locally after cancellation. CI runs an
+actual SwiftSignalKit retry/cancellation regression and the required upstream
+legacy/Lean state-sync suite on an installed general iOS runtime.

@@ -4,6 +4,20 @@ import re
 from prepare_native import replace
 
 
+ACTIVITY_REQUEST_HELPER = """// Switch outside the retrying request, so hiding activity disposes its retry timer
+// and its current RPC. Emit one local answer so the caller still acknowledges
+// its pending action/operation; completing without an answer can strand a queue.
+func visualGramProtectActivityRequest<T, E>(privacy: Signal<Bool, NoError>, localResult: T, request: Signal<T, E>) -> Signal<T, E> {
+    return privacy
+    |> castError(E.self)
+    |> mapToSignal { hidden -> Signal<T, E> in
+        return hidden ? .single(localResult) : request
+    }
+    |> take(1)
+}
+"""
+
+
 def replace_block(path, first, end, replacement, marker):
     source = path.read_text(encoding="utf-8")
     if source.count(first) != 1:
@@ -95,8 +109,8 @@ def apply_privacy(root):
         def protect(match):
             request = match.group(1)
             if api == "messages":
-                return f"return (localOnly || {store}.hidesActivity(accountId: stateManager.accountPeerId) ? Signal<{response}, MTRpcError>.single(nil) : ({request} |> map(Optional.init)))"
-            return f"return (localOnly || {store}.hidesActivity(accountId: stateManager.accountPeerId) ? Signal<{response}, MTRpcError>.single(.boolTrue) : {request})"
+                return f"return visualGramProtectActivityRequest(privacy: localOnly ? .single(true) : {store}.hidesActivitySignal(accountId: stateManager.accountPeerId), localResult: Optional<Api.messages.AffectedMessages>.none, request: {request} |> map(Optional.init))"
+            return f"return visualGramProtectActivityRequest(privacy: localOnly ? .single(true) : {store}.hidesActivitySignal(accountId: stateManager.accountPeerId), localResult: Api.Bool.boolTrue, request: {request})"
         if api == "messages":
             pattern += r"\n[ \t]+\|> map\(Optional.init\)"
         text, count = re.subn(pattern, protect, text)
@@ -114,7 +128,54 @@ def apply_privacy(root):
     for method in ("synchronizeMarkAllUnseen", "synchronizeMarkAllUnseenReactions", "synchronizeMarkAllUnseenPollVotes"):
         signature = next(line for line in bulk.read_text(encoding="utf-8").splitlines() if line.startswith("private func " + method + "("))
         replace(bulk, signature, signature + f"\n    if {store}.hidesActivity(accountId: stateManager.accountPeerId) {{ return .complete() }}")
+    protect_retrying_activity(core, store)
     apply_accounts_and_icons(root)
+
+
+def protect_retrying_activity(core, store):
+    # Keep cancellation outside retry/restart. Each hidden result travels through
+    # the worker's existing acknowledgement and operation-log removal path.
+    consume = core / "State/ManagedSynchronizeConsumeMessageContentsOperations.swift"
+    text = consume.read_text(encoding="utf-8")
+    pattern = r"return (requestRetryingTransientErrors\(network\.request\(Api\.functions\.(messages|channels)\.readMessageContents\([^\n]+)\n[ \t]+\|> map\(Optional.init\)"
+    def protect_consume(match):
+        response = "Api.messages.AffectedMessages" if match.group(2) == "messages" else "Api.Bool"
+        return f"return visualGramProtectActivityRequest(privacy: {store}.hidesActivitySignal(accountId: stateManager.accountPeerId), localResult: Optional<{response}>.none, request: {match.group(1)} |> map(Optional.init))"
+    text, count = re.subn(pattern, protect_consume, text)
+    if count != 2:
+        raise ValueError(f"Unsupported retrying consume receipts: {count}")
+    consume.write_text(text, encoding="utf-8", newline="\n")
+    bulk = consume.with_name("ManagedSynchronizeMarkAllUnseenPersonalMessagesOperations.swift")
+    text = bulk.read_text(encoding="utf-8")
+    pattern = r"let signal = (requestRetryingTransientErrors\(request, [^\n]+)\n[ \t]+\|> map\(Optional.init\)"
+    text, count = re.subn(pattern, lambda match: f"let signal = visualGramProtectActivityRequest(privacy: {store}.hidesActivitySignal(accountId: stateManager.accountPeerId), localResult: Optional<Api.messages.AffectedHistory>.none, request: {match.group(1)} |> map(Optional.init))", text)
+    if count != 3:
+        raise ValueError(f"Unsupported retrying read-all receipts: {count}")
+    bulk.write_text(text, encoding="utf-8", newline="\n")
+    counters = core / "State/MessageCounterExecutors.swift"
+    replace(counters, "/// The unread counters' executors,", ACTIVITY_REQUEST_HELPER + "\n/// The unread counters' executors,")
+    # Lean counters use their own once/commit protocol. A definite local answer
+    # removes the stored read-all without confirming a server counter or replaying.
+    replace(counters, '        return sendMessageCounterRequest(request, mode: .once, logTag: "SynchronizeMarkAllUnseen",', '''        let privacy = VisualGramLocalAppearance.shared.changes
+        |> mapToSignal { _ -> Signal<Bool, NoError> in
+            return postbox.transaction { transaction in
+                return VisualGramLocalAppearance.shared.hidesActivity(in: transaction)
+            }
+        }
+        |> distinctUntilChanged
+        let protectedRequest = sendMessageCounterRequest(request, mode: .once, logTag: "SynchronizeMarkAllUnseen",''')
+    replace(counters, """            }
+        }
+    }
+}
+
+/// A read-all's write half,""", """            }
+        }
+        return visualGramProtectActivityRequest(privacy: privacy, localResult: MessageCounterReadAllRequest.definite(MTRpcError(errorCode: 0, errorDescription: "Local activity privacy"), stored), request: protectedRequest)
+    }
+}
+
+/// A read-all's write half,""")
 
 
 def apply_thread_and_core_reads(root, core, store):

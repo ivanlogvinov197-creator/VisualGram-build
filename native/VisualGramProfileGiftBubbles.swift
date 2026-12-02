@@ -8,6 +8,7 @@ import AnimationCache
 import MultiAnimationRenderer
 import SwiftSignalKit
 import TelegramCore
+import PeerInfoPaneNode
 import TelegramPresentationData
 
 final class VisualGramProfileGiftBubbles: UIView, UIGestureRecognizerDelegate {

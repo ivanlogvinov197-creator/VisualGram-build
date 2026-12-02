@@ -98,6 +98,10 @@ jobs:
         if: inputs.validation_only == true
         run: python3 scripts/validate_native_graph.py telegram-native
 
+      - name: Validate legacy and Lean state synchronization
+        if: inputs.validation_only != true
+        run: python3 scripts/run_sync_validation.py telegram-native
+
       - name: Compile native Telegram arm64
         if: inputs.validation_only != true
         working-directory: telegram-native
