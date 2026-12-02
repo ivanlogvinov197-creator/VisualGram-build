@@ -344,6 +344,8 @@ private func visualGramGiftHasPremium(context: AccountContext) -> Bool {
     apply_duckgram(root)
     from apply_native_money import apply_money
     apply_money(root, project)
+    from apply_native_chat_list_v2 import apply_chat_list_v2
+    apply_chat_list_v2(root)
     from apply_native_paid_stars import apply_paid_stars
     apply_paid_stars(root, project)
     from apply_native_channel_chat import apply_channel_chat

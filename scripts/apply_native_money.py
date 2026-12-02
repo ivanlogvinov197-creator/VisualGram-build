@@ -292,15 +292,22 @@ extension PeerInfoScreenNode {
     replace(list_node, 'accountPeerId: accountPeerId, isMainTab: innerIsMainTab)\n', 'accountPeerId: accountPeerId, isMainTab: innerIsMainTab, localPreviews: localPreviews, includeLocalOnlyChats: (filter == nil || filter == .allChats) && location == .chatList(groupId: .root) && !isSideList)\n')
 
     list_entries = preview.with_name("ChatListNodeEntries.swift")
-    replace(list_entries, 'func chatListNodeEntriesForView(', '''struct VisualGramChatListPreview {
-    let peer: EnginePeer
-    let message: EngineMessage
-    let hasChatListIndex: Bool
-    let group: EngineChatList.Group?
+    replace(list_entries, 'public func chatListNodeEntriesForView(', '''public struct VisualGramChatListPreview {
+    public let peer: EnginePeer
+    public let message: EngineMessage
+    public let hasChatListIndex: Bool
+    public let group: EngineChatList.Group?
+
+    public init(peer: EnginePeer, message: EngineMessage, hasChatListIndex: Bool, group: EngineChatList.Group?) {
+        self.peer = peer
+        self.message = message
+        self.hasChatListIndex = hasChatListIndex
+        self.group = group
+    }
 }
 
-func chatListNodeEntriesForView(''')
-    replace(list_entries, 'accountPeerId: EnginePeer.Id, isMainTab: Bool) -> (entries:', 'accountPeerId: EnginePeer.Id, isMainTab: Bool, localPreviews: [EnginePeer.Id: VisualGramChatListPreview], includeLocalOnlyChats: Bool) -> (entries:')
+public func chatListNodeEntriesForView(''')
+    replace(list_entries, 'accountPeerId: EnginePeer.Id, isMainTab: Bool) -> (entries:', 'accountPeerId: EnginePeer.Id, isMainTab: Bool, localPreviews: [EnginePeer.Id: VisualGramChatListPreview] = [:], includeLocalOnlyChats: Bool = false) -> (entries:')
     replace(list_entries, '    var hasContacts = false\n', '''    var visibleLocalOnlyChats: [VisualGramChatListPreview] = []
     if includeLocalOnlyChats {
         let existing = Set(view.items.map { $0.renderedPeer.peerId } + view.additionalItems.map { $0.item.renderedPeer.peerId })

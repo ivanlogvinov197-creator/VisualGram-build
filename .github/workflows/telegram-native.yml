@@ -98,10 +98,6 @@ jobs:
         if: inputs.validation_only == true
         run: python3 scripts/validate_native_graph.py telegram-native
 
-      - name: Validate legacy and Lean state synchronization
-        if: inputs.validation_only != true
-        run: python3 scripts/run_sync_validation.py telegram-native
-
       - name: Compile native Telegram arm64
         if: inputs.validation_only != true
         working-directory: telegram-native
@@ -141,6 +137,97 @@ jobs:
           path: ${{ runner.temp }}/native-artifacts/Telegram.ipa.enc
           if-no-files-found: error
           retention-days: 1
+
+      - name: Remove temporary credentials
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/visualgram-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/profile.plist"
+          rm -f "$RUNNER_TEMP/signing-key.pem" "$RUNNER_TEMP/signing-compatible.p12" "$RUNNER_TEMP/native-configuration.json"
+          rm -f "$RUNNER_TEMP/native-signing/profiles/Telegram.mobileprovision"
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/visualgram-ci.mobileprovision"
+
+  sync:
+    if: inputs.simulator_preview != true && inputs.validation_only != true
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - name: Checkout VisualGram patches
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned official Telegram
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: TelegramMessenger/Telegram-iOS
+          ref: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+          path: telegram-native
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Select upstream Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          xcodebuild -version
+          df -h .
+
+      - name: Install signing dependency
+        run: brew install openssl@3
+
+      - name: Install signing assets
+        id: signing
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+        run: bash scripts/install-signing.sh
+
+      - name: Prepare official source and private configuration
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          SIGNING_TEAM: ${{ steps.signing.outputs.team }}
+          APP_BUNDLE_ID: ${{ steps.signing.outputs.bundle }}
+        run: |
+          python3 scripts/prepare_native.py telegram-native --configuration "$RUNNER_TEMP/native-configuration.json"
+          python3 scripts/apply_native_features.py telegram-native
+          python3 telegram-native/build-system/Make/PostboxImportCheck.py telegram-native
+          xcrun swiftc -frontend -parse native/*.swift
+          xcrun swiftc -frontend -parse telegram-native/submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleComponent.swift
+          xcrun swiftc -frontend -parse telegram-native/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift telegram-native/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewBuyGift.swift
+          xcrun swiftc -frontend -parse telegram-native/submodules/TelegramUI/Components/Gifts/GiftOptionsScreen/Sources/GiftOptionsScreen.swift telegram-native/submodules/TelegramUI/Components/Gifts/GiftSetupScreen/Sources/GiftSetupScreen.swift telegram-native/submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftPurchaseAlertController.swift
+          xcrun swiftc -frontend -parse telegram-native/submodules/TelegramUI/Components/Gifts/GiftStoreScreen/Sources/GiftStoreScreen.swift telegram-native/submodules/TelegramUI/Components/Gifts/GiftStoreScreen/Sources/BalanceComponent.swift
+          xcrun swiftc -frontend -parse telegram-native/submodules/TelegramStringFormatting/Sources/ServiceMessageStrings.swift telegram-native/submodules/TelegramUI/Components/Stars/StarsBalanceOverlayComponent/Sources/StarsBalanceOverlayComponent.swift
+          python3 scripts/test_native_delivery.py
+          python3 scripts/test_native_collection_import.py
+          python3 scripts/test_native_upgrade.py
+          python3 scripts/test_native_trading.py
+          python3 scripts/test_native_purchase_boundary.py telegram-native
+          python3 scripts/test_native_sheet_dismissal.py telegram-native
+          python3 scripts/test_native_privacy_13_5.py telegram-native
+          python3 scripts/test_native_gift_flow.py
+          python3 scripts/test_native_stars_history.py
+          python3 scripts/test_native_paid_stars.py
+          python3 scripts/test_native_profile_v2.py telegram-native
+          python3 scripts/test_native_november.py
+          python3 scripts/test_native_activation.py
+          python3 scripts/test_native_local_accounts.py
+          python3 scripts/test_native_channels.py
+          python3 scripts/test_native_operations.py
+          python3 scripts/validate_patched_swift.py telegram-native
+          xcrun swiftc -frontend -parse telegram-native/submodules/TelegramUI/Sources/TelegramRootController.swift telegram-native/submodules/TabBarUI/Sources/TabBarController.swift telegram-native/submodules/Display/Source/ViewController.swift telegram-native/submodules/TelegramCore/Sources/TelegramEngine/Payments/Stars.swift telegram-native/submodules/TelegramUI/Components/Stars/StarsTransactionsScreen/Sources/StarsTransactionsScreen.swift
+          mkdir -p "$RUNNER_TEMP/native-signing/profiles" "$RUNNER_TEMP/native-signing/certs"
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/native-signing/profiles/Telegram.mobileprovision"
+
+      - name: Analyze full native dependency graph
+        if: inputs.validation_only == true
+        run: python3 scripts/validate_native_graph.py telegram-native
+
+      - name: Validate legacy and Lean state synchronization
+        if: inputs.validation_only != true
+        run: python3 scripts/run_sync_validation.py telegram-native
 
       - name: Remove temporary credentials
         if: always()
