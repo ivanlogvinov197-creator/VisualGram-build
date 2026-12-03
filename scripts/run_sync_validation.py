@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from prepare_preview_simulator import runtime_candidates
-from sync_validation_timing import apply_screen_timing_patch
+from sync_validation_timing import apply_screen_timing_patch, apply_launch_backoff_timing_patch
 
 
 def print_test_failures(root):
@@ -42,6 +42,8 @@ build = root / "submodules/TelegramCore/BUILD"
 original = build.read_bytes()
 screen_tests = root / "submodules/TelegramCore/Tests/StateSync/MessageCounterScreensTests.swift"
 original_screen_tests = screen_tests.read_bytes()
+host_tests = root / "submodules/TelegramCore/Tests/StateSync/LeanSyncCoreHostTests.swift"
+original_host_tests = host_tests.read_bytes()
 try:
     text = original.decode("utf-8")
     old = '    device_type = "iPhone 17",\n    os_version = "26.5",'
@@ -51,6 +53,8 @@ try:
                      encoding="utf-8", newline="\n")
     screen_tests.write_text(apply_screen_timing_patch(original_screen_tests.decode("utf-8")),
                             encoding="utf-8", newline="\n")
+    host_tests.write_text(apply_launch_backoff_timing_patch(original_host_tests.decode("utf-8")),
+                          encoding="utf-8", newline="\n")
     print(f"Running upstream state-sync suite on iPhone 17 / iOS {version}", flush=True)
     subprocess.run([
         sys.executable, "build-system/Make/Make.py", "--cacheDir", str(temporary / "telegram-bazel-cache"),
@@ -63,3 +67,4 @@ except subprocess.CalledProcessError:
 finally:
     build.write_bytes(original)
     screen_tests.write_bytes(original_screen_tests)
+    host_tests.write_bytes(original_host_tests)

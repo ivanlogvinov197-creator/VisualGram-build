@@ -4,11 +4,29 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from sync_validation_timing import apply_screen_timing_patch
+from sync_validation_timing import apply_screen_timing_patch, apply_launch_backoff_timing_patch
 
 
 def swift_fixture(root):
     core = root / "submodules/TelegramCore"
+    launch_source = (core / "Tests/StateSync/LeanSyncCoreHostTests.swift").read_text(encoding="utf-8")
+    launch_patched = apply_launch_backoff_timing_patch(launch_source)
+    for token in ("let retrySentAt = Atomic<Double?>(value: nil)", "retryObserved.signal()",
+                  "let releasedAt = ProcessInfo.processInfo.systemUptime",
+                  "XCTAssertGreaterThanOrEqual(sentAt - releasedAt, 0.2",
+                  "count: 2, timeout: 5.0", "XCTAssertNil(self.fixture.accountState())"):
+        assert token in launch_patched, token
+    name = "    func testAFirstLaunchResetThatWritesNothingAsksGetStateAgainAfterTheBackoff() {"
+    start = launch_source.index(name)
+    end = launch_source.index("\n    }", start) + 6
+    assert launch_source[:start] == launch_patched[:start]
+    assert launch_source[end:] == launch_patched[launch_patched.index("\n    }", start) + 6:]
+    try:
+        apply_launch_backoff_timing_patch(launch_patched)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Launch timing patch must reject duplicate application")
     original = (core / "Tests/StateSync/MessageCounterScreensTests.swift").read_text(encoding="utf-8")
     patched = apply_screen_timing_patch(original)
     # All test methods, their durations, and assertions are preserved verbatim.

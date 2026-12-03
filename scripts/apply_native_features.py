@@ -48,34 +48,6 @@ def apply(root, project):
     copy = '    public func visualGramCopy() -> PeerInfoScreenData {\n        return PeerInfoScreenData(\n' + arguments + '\n        )\n    }\n\n'
     replace(data, signature, copy + signature)
 
-    screen = peer / "Sources/PeerInfoScreen.swift"
-    replace(screen, '            screenData,\n            self.forceIsContactPromise.get(),', '''            combineLatest(screenData, VisualGramLocalAppearance.shared.changes)
-            |> map { serverData, _ -> PeerInfoScreenData in
-                let data = serverData.visualGramCopy()
-                data.peer = VisualGramLocalAppearance.shared.displayPeer(data.serverPeer, accountId: context.account.peerId)
-                data.cachedData = data.serverCachedData
-                data.availablePanes = data.serverAvailablePanes
-                let appearance = VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId, targetPeerId: peerId)
-                if appearance.enabled {
-                    if let verification = appearance.verification, let cached = data.serverCachedData as? CachedUserData {
-                        data.cachedData = cached.withUpdatedVerification(verification)
-                    }
-                    if let rating = appearance.starRating, let cached = data.cachedData as? CachedUserData {
-                        let now = Int32(clamping: Int64(Date().timeIntervalSince1970))
-                        if let pending = appearance.pendingStarRating, pending.timestamp <= now {
-                            data.cachedData = cached.withUpdatedStarRating(pending.rating).withUpdatedPendingStarRating(nil)
-                        } else {
-                            data.cachedData = cached.withUpdatedStarRating(rating).withUpdatedPendingStarRating(appearance.pendingStarRating)
-                        }
-                    }
-                    if appearance.gifts.contains(where: { $0.direction == .received }) && data.profileGiftsContext != nil && data.profileGiftsCollectionsContext != nil && !data.availablePanes.contains(.gifts) {
-                        data.availablePanes.append(.gifts)
-                    }
-                }
-                return data
-            },
-            self.forceIsContactPromise.get(),''')
-
     settings = peer / "Sources/PeerInfoSettingsItems.swift"
     # Appearance controls are opened by three consecutive taps on Chats.
 
@@ -362,6 +334,10 @@ private func visualGramGiftHasPremium(context: AccountContext) -> Bool {
     apply_statistics(root)
     from apply_native_routing_13_5 import apply_routing_13_5
     apply_routing_13_5(root)
+    from apply_native_profile_data import apply_profile_data
+    apply_profile_data(root, project)
+    from apply_native_modern_settings import apply_modern_settings
+    apply_modern_settings(root)
 
 
 if __name__ == "__main__":

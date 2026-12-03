@@ -104,15 +104,6 @@ def apply_november(root, project):
 
     # Build a display copy of cached profile data. No Postbox or account update.
     peer = ui / 'PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift'
-    replace(peer, '                return data\n            },\n            self.forceIsContactPromise.get(),', '''                if appearance.enabled, var cached = data.cachedData as? CachedUserData {
-                    if appearance.overridesBusinessHours == true { cached = cached.withUpdatedBusinessHours(appearance.businessHours) }
-                    if appearance.overridesBusinessLocation == true { cached = cached.withUpdatedBusinessLocation(appearance.businessLocation) }
-                    cached = cached.withUpdatedWalletCard(VisualGramLocalAppearance.shared.displayWalletCard(accountId: context.account.peerId, peerId: peerId, server: cached.walletCard))
-                    data.cachedData = cached
-                }
-                return data
-            },
-            self.forceIsContactPromise.get(),''')
     replace(peer, 'card: (self.data?.cachedData as? CachedUserData)?.walletCard, sourceView:', 'card: (self.data?.serverCachedData as? CachedUserData)?.walletCard, sourceView:')
     wallet = ui / 'Wallet/PeerWalletScreen/Sources/PeerWalletScreen.swift'
     replace(wallet, '        private(set) var card: WalletCard?\n', '        private(set) var card: WalletCard?\n        private var serverCard: WalletCard?\n')

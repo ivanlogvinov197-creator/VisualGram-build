@@ -41,3 +41,39 @@ def apply_screen_timing_patch(text):
         XCTAssertEqual(result, .success, "A shown screen did not route its exact keys before the deadline")
     }""")
     return text
+
+
+def apply_launch_backoff_timing_patch(text):
+    start = text.index("    func testAFirstLaunchResetThatWritesNothingAsksGetStateAgainAfterTheBackoff() {")
+    stop = text.index("\n    }", start) + 6
+    original = text[start:stop]
+    patched = original
+
+    def replace_once(old, new):
+        nonlocal patched
+        if patched.count(old) != 1:
+            raise ValueError("Unsupported first-launch backoff test layout: " + old[:100])
+        patched = patched.replace(old, new)
+
+    replace_once("        self.server.always(Name.getState, { _ in .result(self.firstLaunchState) })", """        let retrySentAt = Atomic<Double?>(value: nil)
+        let retryObserved = DispatchSemaphore(value: 0)
+        self.server.always(Name.getState, { _ in
+            let now = ProcessInfo.processInfo.systemUptime
+            let _ = retrySentAt.modify { $0 ?? now }
+            retryObserved.signal()
+            return .result(self.firstLaunchState)
+        })""")
+    replace_once("        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(StateSyncApi.dialogs())))", """        // Anchor before releasing the held page, not after this test thread
+        // gets scheduled again. The server handler records the actual retry.
+        let releasedAt = ProcessInfo.processInfo.systemUptime
+        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(StateSyncApi.dialogs())))""")
+    replace_once('        XCTAssertFalse(self.server.waitForRequest(Name.getState, count: 2, timeout: 0.15), "getState again before the backoff: \\(self.server.requestNames)")\n', "")
+    anchor = '        XCTAssertTrue(self.server.waitForRequest(Name.getState, count: 2, timeout: 5.0), "no getState after the backoff: \\(self.server.requestNames)")'
+    replace_once(anchor, anchor + """
+        XCTAssertEqual(retryObserved.wait(timeout: .now() + 5.0), .success, "The retry handler was not called")
+        if let sentAt = retrySentAt.with({ $0 }) {
+            XCTAssertGreaterThanOrEqual(sentAt - releasedAt, 0.2, "getState was sent before the first-miss backoff elapsed")
+        } else {
+            XCTFail("The retry request did not record its send time")
+        }""")
+    return text[:start] + patched + text[stop:]

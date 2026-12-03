@@ -124,12 +124,6 @@ def apply_money(root, project):
     replace(history, '                    associatedData: associatedData,\n                    updatingMedia: updatingMedia,', '                    associatedData: associatedData,\n                    visualGramPeer: visualGramPeer,\n                    updatingMedia: updatingMedia,')
     replace(history, 'let isEmpty = transition.historyView.originalView.entries.isEmpty || loadState == .empty(.botInfo)', 'let isEmpty = loadState == .empty(.botInfo) || (transition.historyView.originalView.entries.isEmpty && !transition.historyView.filteredEntries.contains { entry in\n                if case let .MessageEntry(message, _, _, _, _, _) = entry { return message.id.namespace == Int32.max - 42 }\n                return false\n            })', expected=2)
 
-    # Telegram 13.5 already restores Contacts as a native tab and distinguishes
-    # navigation mode itself. Keep DuckGram's Contacts tab even with News shown.
-    root_controller = ui / "Sources/TelegramRootController.swift"
-    replace(root_controller, '        if !showNewsTab {\n            controllers.append(contactsController)\n        }', '        controllers.append(contactsController)')
-    replace(root_controller, '        if !showNewsTab {\n            controllers.append(self.contactsController!)\n        }', '        controllers.append(self.contactsController!)')
-
     peer_info = ui / "Components/PeerInfo/PeerInfoScreen/Sources"
     menu = peer_info / "PeerInfoScreenPerformButtonAction.swift"
     replace(menu, '                    if WalletConfiguration.with(appConfiguration: strongSelf.context.currentAppConfiguration.with { $0 }).isAvailable, strongSelf.peerId.namespace', '''                    let hasLocalMoney = VisualGramLocalAppearance.shared.localGramBalance(accountId: strongSelf.context.account.peerId) != nil

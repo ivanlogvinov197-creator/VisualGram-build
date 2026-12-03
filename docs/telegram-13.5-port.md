@@ -7,9 +7,13 @@ identity and app bundle configuration. No migration resets user gifts or balance
 
 Changes include the extracted public PeerInfoData module, current wallet/GRAM
 signals, new gift transfer arguments, cancellable Stars reaction loading, new
-marketplace fields and guards for onchain wallet flows. Modified peer profiles
-retain the integrated profile implementation; unmodified peers keep upstream
-routing. The existing optional DuckGram Profile V2 remains available.
+marketplace fields and guards for onchain wallet flows. The Profile V2 switch now selects the native 13.5 ProfileScreen (enabled by default),
+with Telegram's server killswitch preserved. Both native and legacy profiles and
+Settings share account/target-scoped local display data. Local gifts flow through
+the same native gifts context, grid, pinned gift orbits, worn-status filtering and
+full gift sheet actions; the upstream orbit physics and rendering are retained.
+Contacts follows the official News/Contacts navigation condition. Visual mode no
+longer forces the legacy Settings screen.
 
 The primary app icon is a multicolour duck SVG matching the supplied reference.
 Its Icon Composer layer no longer uses the monochrome Telegram plane/glass tint.
@@ -64,3 +68,10 @@ two screenshots and capture expectations are uploaded immediately as UI proof;
 no account is created, signed in or activated. This verifies only the installed
 icon and launch screens. Profile layouts and NFT physics still require recorded
 interaction after authentication and are not established by this capture.
+
+Follow-up validation includes actual shared display mapping, account/target isolation,
+server immutability, hidden/history gifts, native pinned-orbit selection and worn
+exclusion. The first-launch sync test records the actual retry timestamp against
+the release timestamp while retaining the 200 ms backoff requirement. No production
+sync delays were changed. This release builds a signed device IPA only; Simulator
+preview and visual/animation verification were explicitly excluded by the user.

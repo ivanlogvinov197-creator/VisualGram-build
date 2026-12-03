@@ -1312,7 +1312,7 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
             add(903, -1, "Назад", .button(""))
             switch activeSection {
             case 0:
-                add(908, 0, "Profile V2", .toggle(VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).profileV2Enabled ?? false))
+                add(908, 0, "Profile V2", .toggle(VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).profileV2Enabled ?? true))
                 add(1, 0, "Telegram Premium", .toggle(value.premium))
                 add(2, 0, "Галочка Telegram", .toggle(value.verified))
                 add(3, 0, "Верификация", .button(value.verification == nil ? "Выключена" : (value.verificationSource == "hold" ? "Hold" : "Major")))
