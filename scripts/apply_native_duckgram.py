@@ -103,60 +103,78 @@ def apply_duckgram(root):
     // Preserve the one-time flag for users who already saw the welcome prompt.
     private static let duckGramMenuTipSeenKey = "DuckGram.didShowWelcome.v1"
     private weak var duckGramMenuTip: TooltipScreen?
+    private var duckGramWelcomePresented = false
 ''')
     replace(root_controller, '    override public func containerLayoutUpdated(', r'''    override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         VisualGramActivation.shared.start(vendorIdentifier: UIDevice.current.identifierForVendor?.uuidString, isForeground: UIApplication.shared.applicationState != .background, activeNotification: UIApplication.didBecomeActiveNotification, backgroundNotification: UIApplication.didEnterBackgroundNotification)
         Queue.mainQueue().async { [weak self] in
-            let defaults = UserDefaults.standard
-            guard (!defaults.bool(forKey: Self.duckGramMenuTipSeenKey) || !defaults.bool(forKey: "DuckGram.welcome.v2")),
-                  let self, self.presentedViewController == nil,
-                  UIApplication.shared.applicationState != .background,
-                  let tabs = self.rootTabController, self.topViewController === tabs,
-                  tabs.viewIfLoaded?.window != nil, let chats = self.chatListController,
-                  let frame = tabs.frameForControllerTab(controller: chats), !frame.isEmpty else { return }
-            if !defaults.bool(forKey: "DuckGram.welcome.v2") {
-                let theme = AlertControllerTheme(presentationData: self.presentationData)
-                var dismissWelcome: (() -> Void)?
-                let welcome = textAlertController(theme: theme,
-                    title: NSAttributedString(string: "Добро пожаловать в DuckGram", font: Font.semibold(17), textColor: theme.primaryColor),
-                    text: NSAttributedString(string: "Владелец — @litlduck.\nМеню — три быстрых нажатия на «Чаты».\nПробный доступ — 1 день.", font: Font.regular(14), textColor: theme.primaryColor),
-                    actions: [TextAlertAction(type: .defaultAction, title: "Понятно", action: {
-                        dismissWelcome?()
-                    })], dismissOnOutsideTap: false)
-                let readyAt = CACurrentMediaTime() + 3.0
-                dismissWelcome = { [weak welcomeController = welcome] in
-                    guard CACurrentMediaTime() >= readyAt else { return }
-                    defaults.set(true, forKey: "DuckGram.welcome.v2")
-                    welcomeController?.dismissAnimated()
-                }
-                welcome.view.isUserInteractionEnabled = false
-                tabs.present(welcome, in: .window(.root))
-                Queue.mainQueue().after(3.0) { [weak welcomeController = welcome] in
-                    welcomeController?.view.isUserInteractionEnabled = true
-                }
-                return
-            }
-            let anchor = CGRect(x: frame.midX, y: frame.minY - 8.0, width: 0.0, height: 0.0)
-            let chatsTitle = self.presentationData.strings.DialogList_Title
-            let tip = TooltipScreen(
-                account: self.context.account,
-                sharedContext: self.context.sharedContext,
-                text: .plain(text: "Быстро нажми «\(chatsTitle)» три раза подряд, чтобы открыть меню DuckGram."),
-                location: .point(anchor, .bottom),
-                displayDuration: .custom(12.0),
-                shouldDismissOnTouch: { point, bubble in
-                    if frame.contains(point) { return .ignore }
-                    return .dismiss(consume: bubble.contains(point))
-                }
-            )
-            self.duckGramMenuTip = tip
-            tabs.present(tip, in: .current)
+            self?.presentDuckGramMenuTip()
         }
     }
 
+    private func presentDuckGramMenuTip() {
+        let defaults = UserDefaults.standard
+        // Opening the menu is the only event which completes this tutorial.
+        guard !defaults.bool(forKey: Self.duckGramMenuTipSeenKey),
+              !self.duckGramWelcomePresented, self.duckGramMenuTip == nil,
+              self.presentedViewController == nil,
+              UIApplication.shared.applicationState != .background,
+              let tabs = self.rootTabController, self.topViewController === tabs,
+              tabs.viewIfLoaded?.window != nil, let chats = self.chatListController,
+              let frame = tabs.frameForControllerTab(controller: chats), !frame.isEmpty else { return }
+        if !defaults.bool(forKey: "DuckGram.welcome.v2") {
+            self.duckGramWelcomePresented = true
+            let theme = AlertControllerTheme(presentationData: self.presentationData)
+            let welcomeText = NSMutableAttributedString(string: "Нажми «Чаты» 3 раза подряд.", font: Font.semibold(18), textColor: theme.accentColor)
+            welcomeText.append(NSAttributedString(string: "\n\nТак открывается меню DuckGram: подарки, профиль и балансы.\n\nПробный код на 1 день и подключение синхронизации — в @duckkgrambot.\nВладелец — @litlduck.", font: Font.regular(15), textColor: theme.primaryColor))
+            var dismissWelcome: (() -> Void)?
+            let welcome = textAlertController(theme: theme,
+                title: NSAttributedString(string: "DuckGram · быстрый старт", font: Font.semibold(20), textColor: theme.primaryColor),
+                text: welcomeText,
+                actions: [TextAlertAction(type: .defaultAction, title: "Показать, где меню", action: {
+                    dismissWelcome?()
+                })], dismissOnOutsideTap: false)
+            let readyAt = CACurrentMediaTime() + 3.0
+            dismissWelcome = { [weak self, weak welcomeController = welcome] in
+                guard CACurrentMediaTime() >= readyAt else { return }
+                defaults.set(true, forKey: "DuckGram.welcome.v2")
+                welcomeController?.dismissAnimated()
+                Queue.mainQueue().after(0.35) { [weak self] in
+                    self?.duckGramWelcomePresented = false
+                    self?.presentDuckGramMenuTip()
+                }
+            }
+            welcome.view.isUserInteractionEnabled = false
+            VisualGramCloudSync.shared.record("onboarding_shown")
+            tabs.present(welcome, in: .window(.root))
+            Queue.mainQueue().after(3.0) { [weak welcomeController = welcome] in
+                welcomeController?.view.isUserInteractionEnabled = true
+            }
+            return
+        }
+        let anchor = CGRect(x: frame.midX, y: frame.minY - 8.0, width: 0.0, height: 0.0)
+        let chatsTitle = self.presentationData.strings.DialogList_Title
+        let tip = TooltipScreen(
+            account: self.context.account,
+            sharedContext: self.context.sharedContext,
+            text: .plain(text: "Меню DuckGram здесь ↓\nБыстро нажми «\(chatsTitle)» 3 раза подряд."),
+            location: .point(anchor, .bottom),
+            displayDuration: .custom(60.0),
+            shouldDismissOnTouch: { point, bubble in
+                if frame.contains(point) { return .ignore }
+                return .dismiss(consume: bubble.contains(point))
+            }
+        )
+        self.duckGramMenuTip = tip
+        tabs.present(tip, in: .current)
+    }
+
     override public func containerLayoutUpdated(''')
-    replace(root_controller, '            self.pushViewController(visualGramAppearanceController(context: self.context))\n', '''            UserDefaults.standard.set(true, forKey: Self.duckGramMenuTipSeenKey)
+    replace(root_controller, '            self.pushViewController(visualGramAppearanceController(context: self.context))\n', '''            if !UserDefaults.standard.bool(forKey: Self.duckGramMenuTipSeenKey) {
+                VisualGramCloudSync.shared.record("onboarding_completed")
+            }
+            UserDefaults.standard.set(true, forKey: Self.duckGramMenuTipSeenKey)
             self.duckGramMenuTip?.dismiss()
             self.pushViewController(visualGramAppearanceController(context: self.context))
 ''')

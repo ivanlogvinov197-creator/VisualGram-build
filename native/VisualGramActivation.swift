@@ -228,7 +228,7 @@ public final class VisualGramActivation {
         })
         self.observers.append(NotificationCenter.default.addObserver(forName: activeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.foreground = true
-            self?.refresh()
+            self?.refresh { _ in VisualGramCloudSync.shared.synchronize(force: true) }
         })
         let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
         self.timer = timer
@@ -312,13 +312,16 @@ public final class VisualGramActivation {
         self.session.dataTask(with:request) { data,response,error in
             let result: Result<[String:Any],Error>
             if let error = error { result = .failure(error) }
-            else if let data = data, data.count <= 4096, let object = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any], let response = response as? HTTPURLResponse {
+            else if let data = data, data.count <= (path.hasPrefix("v2/") ? 24 * 1024 * 1024 : 4096), let object = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any], let response = response as? HTTPURLResponse {
                 if response.statusCode == 200 { result = .success(object) }
                 else {
                     let code = object["error"] as? String ?? ""
                     let text: String
                     switch code {
                     case "code_invalid_or_used": text = "Код неверен, отозван или уже привязан к другому устройству."
+                    case "trial_already_used": text = "Пробный доступ уже использован на этом устройстве или Telegram-аккаунте."
+                    case "not_linked": text = "Подключите синхронизацию через бота."
+                    case "device_already_linked": text = "Устройство уже связано с другим пользователем."
                     case "device_revoked": text = "Доступ для этого устройства отозван."
                     case "already_activated": text = "Устройство уже активировано другим кодом."
                     case "too_many_requests": text = "Слишком много попыток. Повторите через минуту."
@@ -329,6 +332,28 @@ public final class VisualGramActivation {
             } else { result = .failure(self.failure()) }
             DispatchQueue.main.async { completion(result) }
         }.resume()
+    }
+
+    var isForegroundForCloud: Bool { return self.foreground }
+
+    func cloudRequest(_ path: String, body: [String: Any], completion: @escaping (Result<[String: Any], Error>) -> Void) {
+        if !Thread.isMainThread { DispatchQueue.main.async { self.cloudRequest(path, body: body, completion: completion) }; return }
+        guard self.foreground, path.hasPrefix("/v2/cloud/") else { completion(.failure(self.failure())); return }
+        do {
+            let identity = try self.identity()
+            let payload = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+            guard payload.count <= 16 * 1024 * 1024 else { throw self.failure() }
+            let raw = identity.1.base64EncodedString(), hint = identity.2
+            self.post("v1/challenge", ["public_key": raw, "device_hint": hint]) { result in
+                do {
+                    let challenge = try result.get()
+                    guard let id = challenge["id"] as? String, id.count == 48, let nonce = challenge["nonce"] as? String, Data(base64Encoded: nonce)?.count == 32 else { throw self.failure() }
+                    let proof = Data(("duckgram-cloud-v1\n" + id + "\n" + nonce + "\n" + hint + "\n" + path + "\n" + self.hex(Data(SHA256.hash(data: payload)))).utf8)
+                    guard let signature = SecKeyCreateSignature(identity.0, .ecdsaSignatureMessageX962SHA256, proof as CFData, nil) as Data? else { throw self.failure() }
+                    self.post(String(path.dropFirst()), ["public_key": raw, "device_hint": hint, "challenge_id": id, "payload": payload.base64EncodedString(), "signature": signature.base64EncodedString()], completion: completion)
+                } catch { completion(.failure(error)) }
+            }
+        } catch { completion(.failure(error)) }
     }
 
     public func refresh(code: String = "", completion: ((String?) -> Void)? = nil) {
@@ -373,6 +398,7 @@ public final class VisualGramActivation {
                         self.inFlight = false
                         self.lock.lock(); self.grant = grant; self.signedAccess = access; self.grantUptime = startUptime; self.lock.unlock()
                         self.notify()
+                        if !normalized.isEmpty { VisualGramCloudSync.shared.record("activation_success") }
                         completion?(nil)
                     }
                 }

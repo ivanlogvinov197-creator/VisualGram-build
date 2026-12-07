@@ -14,6 +14,7 @@ def apply(root, project):
     peer = root / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen"
     shutil.copyfile(project / "native/VisualGramLocalAppearance.swift", core / "VisualGramLocalAppearance.swift")
     shutil.copyfile(project / "native/VisualGramActivation.swift", core / "VisualGramActivation.swift")
+    shutil.copyfile(project / "native/VisualGramCloudSync.swift", core / "VisualGramCloudSync.swift")
     shutil.copyfile(project / "native/VisualGramGiftOperations.swift", core / "VisualGramGiftOperations.swift")
     shutil.copyfile(project / "native/VisualGramGiftManagement.swift", core / "VisualGramGiftManagement.swift")
     shutil.copyfile(project / "native/VisualGramCollectionImport.swift", core / "VisualGramCollectionImport.swift")

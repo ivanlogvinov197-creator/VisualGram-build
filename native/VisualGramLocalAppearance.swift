@@ -369,6 +369,28 @@ public final class VisualGramLocalAppearance {
             Queue.mainQueue().async { self.revision.set(revision) }
         }
         self.restoreProtectedValues()
+        VisualGramCloudSync.shared.configure(export: { [weak self] in
+            guard let self, VisualGramActivation.shared.authorizesAppearance() else { return nil }
+            self.lock.lock(); defer { self.lock.unlock() }
+            guard self.vaultKey != nil else { return nil }
+            return try? JSONEncoder().encode(self.values)
+        }, install: { [weak self] remote, expected in
+            guard let self, let decoded = Self.decodeStoredAppearances(remote) else { return false }
+            self.lock.lock()
+            guard VisualGramActivation.shared.authorizesAppearance(), self.vaultKey != nil,
+                  let current = try? JSONEncoder().encode(self.values),
+                  let currentJSON = try? JSONSerialization.jsonObject(with: current),
+                  let expectedJSON = try? JSONSerialization.jsonObject(with: expected),
+                  VisualGramCloudMerge.equal(currentJSON, expectedJSON) else { self.lock.unlock(); return false }
+            if self.values == decoded { self.lock.unlock(); return true }
+            guard self.writeProtectedValues(decoded) else { self.lock.unlock(); return false }
+            self.values = decoded
+            self.revisionValue &+= 1
+            let revision = self.revisionValue
+            self.lock.unlock()
+            Queue.mainQueue().async { self.revision.set(revision) }
+            return true
+        })
     }
 
     static func migrateLegacyAppearances(_ legacy: [String: VisualGramAppearance]) -> [String: VisualGramAppearance] {
@@ -507,6 +529,7 @@ public final class VisualGramLocalAppearance {
         self.lock.unlock()
         // Avoid rebuilding a visible native screen from inside its own action.
         Queue.mainQueue().async { self.revision.set(revision) }
+        NotificationCenter.default.post(name: Notification.Name("VisualGramAppearanceSaved.v1"), object: nil)
         return true
     }
 
