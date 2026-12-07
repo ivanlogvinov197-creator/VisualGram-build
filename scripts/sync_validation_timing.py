@@ -40,6 +40,53 @@ def apply_screen_timing_patch(text):
         self.queue.sync { self.routeObserver = nil }
         XCTAssertEqual(result, .success, "A shown screen did not route its exact keys before the deadline")
     }""")
+    # Keep every existing sleep/assertion, but do not assume a due GCD timer has
+    # reached its serial queue merely because the test thread's sleep elapsed.
+    helper = """    private func waitForLog(_ expected: [String]) {
+        let routed = DispatchSemaphore(value: 0)
+        self.queue.sync { self.routeObserver = { _, _ in routed.signal() } }
+        defer { self.queue.sync { self.routeObserver = nil } }
+        let deadline = DispatchTime.now() + 5.0
+        while true {
+            let actual = self.log()
+            if actual == expected { return }
+            guard expected.starts(with: actual) else {
+                XCTFail("Unexpected route history while waiting for exact ordered callbacks")
+                return
+            }
+            let result = routed.wait(timeout: deadline)
+            if result != .success {
+                XCTAssertEqual(result, .success, "Expected route callbacks were not delivered before the deadline")
+                return
+            }
+        }
+    }
+
+"""
+    boundary = "    /// Batch 6: a context is hidden"
+    replace_once(boundary, helper + boundary)
+    cases = {
+        "testAShowIsRoutedOnceItHasLasted": [('self.showDelay + 0.1', '["1:a"]')],
+        "testAShowUndoneWithinItsDelayRoutesNothing": [('self.hideDelay + 0.2', '["1:a", "1:"]')],
+        "testAScreenReplacingAnotherRoutesTheSharedKeysBeforeTheOtherLeaves": [('self.hideDelay + 0.2', '["1:a,b", "2:a", "1:"]')],
+        "testAHideIsRoutedOnceItHasLasted": [('self.hideDelay + 0.2', '["1:a", "1:"]'), ('self.showDelay + 0.1', '["1:a", "1:", "1:a"]')],
+        "testTheBackgroundHidesAndTheForegroundShowsAgain": [('self.hideDelay + 0.2', '["1:a", "1:"]'), ('self.showDelay + 0.1', '["1:a", "1:", "1:a"]')],
+        "testAForegroundDuringACycleAsksOnce": [('self.hideDelay + 0.2', '["1:a", "1:"]'), ('self.showDelay + 0.1', '["1:a", "1:", "1:a"]')],
+        "testAForegroundJustBeforeACycleAsksOnce": [('self.hideDelay + 0.2', '["1:a", "1:"]'), ('self.showDelay + 0.1', '["1:a", "1:", "1:a"]')],
+        "testAHiddenContextIsNotReAskedAtACycleEnd": [('self.hideDelay + 0.2', '["1:a", "1:"]')],
+    }
+    for name, waits in cases.items():
+        signature = '    func ' + name + '() {'
+        start = text.index(signature)
+        end = text.index('\n    }', start) + 6
+        original = text[start:end]
+        patched = original
+        for duration, expected in waits:
+            old = '        self.wait(' + duration + ')\n'
+            if patched.count(old) != 1:
+                raise ValueError('Unsupported direct timing test layout: ' + name)
+            patched = patched.replace(old, old + '        self.waitForLog(' + expected + ')\n', 1)
+        text = text[:start] + patched + text[end:]
     return text
 
 
