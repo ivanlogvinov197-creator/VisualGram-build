@@ -118,6 +118,7 @@ jobs:
           python3 scripts/test_native_november.py
           python3 scripts/test_native_activation.py
           python3 scripts/test_native_cloud_sync.py
+          python3 scripts/test_native_onboarding.py telegram-native
           python3 scripts/test_native_local_accounts.py
           python3 scripts/test_native_channels.py
           python3 scripts/test_native_operations.py
@@ -257,6 +258,7 @@ jobs:
           python3 scripts/test_native_november.py
           python3 scripts/test_native_activation.py
           python3 scripts/test_native_cloud_sync.py
+          python3 scripts/test_native_onboarding.py telegram-native
           python3 scripts/test_native_local_accounts.py
           python3 scripts/test_native_channels.py
           python3 scripts/test_native_operations.py

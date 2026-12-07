@@ -20,6 +20,14 @@ check(#"{"10":{"stars":5}}"#, #"{"10":{"stars":8}}"#, #"{"10":{"stars":9}}"#, #"
 check(#"{"gifts":[{"id":"a","x":1}]}"#, #"{"gifts":[{"id":"a","x":2}]}"#, #"{"gifts":[{"id":"a","x":1},{"id":"b","x":3}]}"#, #"{"gifts":[{"id":"a","x":2},{"id":"b","x":3}]}"#)
 check(#"{"gifts":[{"id":"a"}]}"#, #"{"gifts":[]}"#, #"{"gifts":[{"id":"a"},{"id":"b"}]}"#, #"{"gifts":[{"id":"b"}]}"#)
 check(#"{"10":{"stars":5}}"#, #"{"10":{"stars":7}}"#, #"{"10":{"stars":5},"20":{"stars":9}}"#, #"{"10":{"stars":7},"20":{"stars":9}}"#)
+// Integer collection IDs are stable identities, not an array-wide conflict.
+check(#"{"collections":[{"id":1,"title":"a"}]}"#, #"{"collections":[{"id":1,"title":"edited"}]}"#, #"{"collections":[{"id":1,"title":"a"},{"id":2,"title":"b"}]}"#, #"{"collections":[{"id":1,"title":"edited"},{"id":2,"title":"b"}]}"#)
+check(#"{"collections":[{"id":1,"title":"a"}]}"#, #"{"collections":[]}"#, #"{"collections":[{"id":1,"title":"changed"},{"id":2,"title":"b"}]}"#, #"{"collections":[{"id":2,"title":"b"}]}"#)
+// Hidden-message marker sets must retain deletions and concurrent additions.
+check(#"{"hidden":["a"]}"#, #"{"hidden":["a","b"]}"#, #"{"hidden":["a","c"]}"#, #"{"hidden":["a","b","c"]}"#)
+check(#"{"hidden":["a","b"]}"#, #"{"hidden":["b"]}"#, #"{"hidden":["a","b","c"]}"#, #"{"hidden":["b","c"]}"#)
+// Preserve local ordering while retaining a new item from the other device.
+check(#"{"order":["a","b"]}"#, #"{"order":["b","a"]}"#, #"{"order":["a","b","c"]}"#, #"{"order":["b","a","c"]}"#)
 print("Cloud merge tests passed")
 '''
 

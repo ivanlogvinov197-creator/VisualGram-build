@@ -23,13 +23,36 @@ enum VisualGramCloudMerge {
             guard let array = value as? [[String: Any]] else { return nil }
             var keys: [String] = []; var values: [String: Any] = [:]
             for item in array {
-                let id = (item["localIdentifier"] as? String) ?? (item["id"] as? String) ?? (item["name"] as? String)
+                let id: String?
+                if let value = item["localIdentifier"] as? String { id = "local:" + value }
+                else if let value = item["id"] as? String { id = "id:" + value }
+                else if let value = item["id"] as? NSNumber { id = "number:" + value.stringValue }
+                else if let value = item["name"] as? String { id = "name:" + value }
+                else { id = nil }
                 guard let id, values[id] == nil else { return nil }
                 keys.append(id); values[id] = item
             }
             return (keys, values)
         }
         if let l = indexed(local), let r = indexed(remote), let b = indexed(base ?? [[String: Any]]()) {
+            var keys = l.keys
+            for key in r.keys where !keys.contains(key) { keys.append(key) }
+            return keys.compactMap { merge(base: b.values[$0], local: l.values[$0], remote: r.values[$0]) }
+        }
+        // Scalar arrays include persisted Set<String> hide markers and ordered IDs.
+        // Keep local order, merge remote additions, and retain either side's deletions.
+        func scalarIndex(_ value: Any?) -> (keys: [String], values: [String: Any])? {
+            guard let array = value as? [Any] else { return nil }
+            var keys: [String] = []; var values: [String: Any] = [:]
+            for item in array {
+                guard item is String || item is NSNumber,
+                      let encoded = try? JSONSerialization.data(withJSONObject: [item], options: [.sortedKeys]),
+                      let key = String(data: encoded, encoding: .utf8), values[key] == nil else { return nil }
+                keys.append(key); values[key] = item
+            }
+            return (keys, values)
+        }
+        if let l = scalarIndex(local), let r = scalarIndex(remote), let b = scalarIndex(base ?? [Any]()) {
             var keys = l.keys
             for key in r.keys where !keys.contains(key) { keys.append(key) }
             return keys.compactMap { merge(base: b.values[$0], local: l.values[$0], remote: r.values[$0]) }
@@ -62,7 +85,7 @@ public final class VisualGramCloudSync {
         self.events = Array((self.defaults.array(forKey: "DuckGram.analytics.queue.v1") as? [[String: String]] ?? []).suffix(100))
     }
     func configure(export: @escaping () -> Data?, install: @escaping (Data, Data) -> Bool) {
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [self] in
             guard self.export == nil else { return }
             self.export = export; self.install = install
             self.observer = NotificationCenter.default.addObserver(forName: VisualGramActivation.changed, object: nil, queue: .main) { [weak self] _ in self?.synchronize() }

@@ -209,6 +209,7 @@ private final class VisualGramAppearanceActions {
     let disposables = DisposableSet()
     let activeSection = ValuePromise<Int32>(-1, ignoreRepeated: true)
     let expandedLists = ValuePromise<Int32>(-1, ignoreRepeated: true)
+    let settingsRevision = ValuePromise<Int32>(0, ignoreRepeated: false)
     private var expandedListBits: Int32 = 0
     var targetPeerId: EnginePeer.Id
     var targetTitle = "Мой профиль"
@@ -247,7 +248,7 @@ private final class VisualGramAppearanceActions {
     }
 
     func toggle(_ id: Int32, value: Bool) {
-        if id == 9915 { VisualGramCloudSync.shared.analyticsEnabled = value; self.activeSection.set(3); return }
+        if id == 9915 { VisualGramCloudSync.shared.analyticsEnabled = value; self.settingsRevision.set(0); return }
         guard VisualGramActivation.shared.hasAccess else { self.openActivation(); return }
         if id == 9911 {
             VisualGramCloudSync.shared.record("feature_used", feature: "ghost")
@@ -1317,9 +1318,9 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
     VisualGramActivation.shared.start(vendorIdentifier: UIDevice.current.identifierForVendor?.uuidString, isForeground: UIApplication.shared.applicationState != .background, activeNotification: UIApplication.didBecomeActiveNotification, backgroundNotification: UIApplication.didEnterBackgroundNotification)
     VisualGramCloudSync.shared.record("menu_open")
     let actions = VisualGramAppearanceActions(context: context)
-    let signal = combineLatest(context.sharedContext.presentationData, VisualGramLocalAppearance.shared.changes, actions.expandedLists.get(), actions.activeSection.get())
+    let signal = combineLatest(context.sharedContext.presentationData, VisualGramLocalAppearance.shared.changes, actions.expandedLists.get(), actions.activeSection.get(), actions.settingsRevision.get())
     |> deliverOnMainQueue
-    |> map { presentationData, _, _, activeSection -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, _, _, activeSection, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let value = actions.appearance
         var entries: [VisualGramAppearanceEntry] = []
         func add(_ id: Int32, _ section: Int32, _ title: String, _ kind: VisualGramAppearanceEntry.Kind) {
