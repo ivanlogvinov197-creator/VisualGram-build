@@ -214,9 +214,9 @@ def main():
             except subprocess.CalledProcessError:
                 failures.append(name)
     sdk=subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-path'],text=True).strip()
-    result=subprocess.run(['xcrun','swiftc','-typecheck','-application-extension','-swift-version','5','-warnings-as-errors','-target','arm64-apple-ios15.0','-sdk',sdk,str(ROOT/'native/VisualGramActivation.swift')])
+    result=subprocess.run(['xcrun','swiftc','-typecheck','-application-extension','-swift-version','5','-warnings-as-errors','-target','arm64-apple-ios15.0','-sdk',sdk,str(ROOT/'native/VisualGramActivation.swift'),str(ROOT/'native/VisualGramCloudSync.swift')])
     if result.returncode:failures.append('iPhone client typecheck')
-    else:print('PASS: complete activation client typechecked against iPhone SDK')
+    else:print('PASS: complete activation and cloud clients typechecked against iPhone SDK')
     if failures:raise RuntimeError('Activation checks failed: '+', '.join(failures))
 
 if __name__=='__main__':main()
