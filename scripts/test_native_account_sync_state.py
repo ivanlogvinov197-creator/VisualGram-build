@@ -84,7 +84,7 @@ var holdProof=Set<Int64>()
 var heldProofs:[Int64:(String?)->Void]=[:]
 func wait(_ label:String,_ predicate:()->Bool) {
     let deadline=Date().addingTimeInterval(3)
-    while !predicate() && Date()<deadline { RunLoop.main.run(until:Date().addingTimeInterval(.001)) }
+    while !predicate() && Date()<deadline { RunLoop.main.run(until:Date().addingTimeInterval(0.001)) }
     assert(predicate(),label)
 }
 func register(_ id:Int64,proof:Int64?=nil) {
@@ -103,7 +103,7 @@ sync.configure(export:{ snapshots[$0] ?? encode([String:Any]()) },install:{ id,d
     var profile=object(snapshots[id] ?? encode([String:Any]()))
     profile["received"]=received[id] ?? [];snapshots[id]=encode(profile);return true
 },installPublic:{ _,profiles in publicResults.append(profiles) },sent:{ _,id in sent.append(id) })
-RunLoop.main.run(until:Date().addingTimeInterval(.01))
+RunLoop.main.run(until:Date().addingTimeInterval(0.01))
 api.remote[10]=encode(["own":["premium":true,"stars":500]])
 api.revisions[10]=1
 snapshots[20]=encode(["own":["premium":false,"stars":20]])
@@ -115,7 +115,7 @@ assert((object(snapshots[10]!)["own"] as! [String:Any])["stars"] as? Int==500,"r
 assert((object(api.remote[20]!)["own"] as! [String:Any])["stars"] as? Int==20,"second account data crossed identities")
 register(30,proof:31)
 wait("wrong claimed identity settles") {count("auth",31)>0}
-RunLoop.main.run(until:Date().addingTimeInterval(.01))
+RunLoop.main.run(until:Date().addingTimeInterval(0.01))
 assert(count("pull",31)==0 && count("push",30)==0 && snapshots[30]==nil)
 // Toggle off invalidates an already pending pull; its late response cannot install or push.
 api.heldIds.insert(40);register(40)
@@ -126,7 +126,7 @@ wait("disable reached authenticated account after pending pull settled") {count(
 assert(count("push",40)==0 && snapshots[40]==nil,"late pull survived opt-out")
 // Registration while disabled must make no Telegram auth or cloud auth requests.
 register(50)
-RunLoop.main.run(until:Date().addingTimeInterval(.01))
+RunLoop.main.run(until:Date().addingTimeInterval(0.01))
 assert(proofs[50]==nil)
 for id in [Int64(10),20,30,40,50] {sync.unregister(accountId:id)}
 sync.enabled=true
@@ -139,7 +139,7 @@ assert(count("push",60)==0 && snapshots[60]==nil)
 // Storage failure cannot acknowledge delivery or publish a snapshot.
 failInstall.insert(70);api.deliveries[70]=[["id":"a"]];register(70)
 wait("failed install attempted") {count("pull",70)>0}
-RunLoop.main.run(until:Date().addingTimeInterval(.01))
+RunLoop.main.run(until:Date().addingTimeInterval(0.01))
 assert(count("push",70)==0 && count("ack",70)==0 && received[70]==nil)
 sync.unregister(accountId:70)
 // Successful delivery is included in encrypted backup before ack.
@@ -166,7 +166,7 @@ holdProof.insert(120);register(120)
 wait("hold Telegram proof") {heldProofs[120] != nil}
 sync.enabled=false
 heldProofs.removeValue(forKey:120)?("120")
-RunLoop.main.run(until:Date().addingTimeInterval(.01))
+RunLoop.main.run(until:Date().addingTimeInterval(0.01))
 assert(count("auth",120)==0 && count("push",120)==0)
 holdProof.remove(120)
 sync.enabled=true
@@ -177,7 +177,7 @@ sync.unregister(accountId:120)
 register(130)
 wait("public test account authenticated") {count("push",130)>0}
 sync.observeProfile(accountId:130,peerId:131)
-RunLoop.main.run(until:Date().addingTimeInterval(.01))
+RunLoop.main.run(until:Date().addingTimeInterval(0.01))
 sync.synchronize(force:true)
 wait("public profile tombstone delivered") {!publicResults.isEmpty}
 assert(publicResults.last?["131"] is NSNull)
