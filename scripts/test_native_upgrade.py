@@ -137,7 +137,7 @@ assert(store.appearance(accountId: viewer).gifts.isEmpty, "viewer identity recei
 assert(store.upgradeLocalGift(accountId: owner, reference: reference, preview: .init(attributes: attributes), keepOriginalInfo: true) == nil, "upgraded twice")
 assert(store.values[10]?.stars == 0)
 assert(store.values[10]?.starsHistory?.map { $0.amount } == [-25])
-assert(store.values[10]?.starsHistory?.first?.title == "РЈР»СѓС‡С€РµРЅРёРµ РїРѕРґР°СЂРєР°")
+assert(store.values[10]?.starsHistory?.first?.title == "Улучшение подарка")
 let data = try JSONEncoder().encode(store.values)
 store.values = try JSONDecoder().decode([Int64: VisualGramAppearance].self, from: data)
 assert(store.localGift(accountId: viewer, reference: reference)?.gift == upgraded.gift, "upgrade lost after restart")

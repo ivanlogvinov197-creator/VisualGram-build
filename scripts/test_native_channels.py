@@ -138,7 +138,7 @@ assert(store.visualChannel(accountId: account, sourcePeerId: additional)?.proper
 assert(store.visualChannels(accountId: other).isEmpty)
 assert(!store.addVisualChannelPost(accountId: other, sourcePeerId: source, text: "different account", now: 15))
 assert(!store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: " \n ", now: 15))
-assert(!store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: String(repeating: "рџ¦†", count: 2049), now: 15))
+assert(!store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: String(repeating: "🦆", count: 2049), now: 15))
 assert(store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: "First\npost", now: 15))
 assert(store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: "Second", now: 15))
 let first = store.visualChannel(accountId: account, sourcePeerId: source)!.posts[0]
