@@ -210,6 +210,11 @@ public final class VisualGramActivation {
         return access?.storageKey(id: self.storageId, uptime: ProcessInfo.processInfo.systemUptime)
     }
 
+    public var isPaidAccess: Bool {
+        self.lock.lock(); defer { self.lock.unlock() }
+        return self.grant?.status == "active" && (self.grant?.permitsAccess(startUptime: self.grantUptime, uptime: ProcessInfo.processInfo.systemUptime) ?? false)
+    }
+
     public var statusText: String {
         self.lock.lock(); defer { self.lock.unlock() }
         guard let grant = self.grant else { return self.message }
@@ -236,9 +241,9 @@ public final class VisualGramActivation {
         self.refresh()
     }
 
-    private func notify() {
+    private func notify(force: Bool = false) {
         let access = self.authorizesAppearance()
-        guard access != self.reportedAccess else { return }
+        guard force || access != self.reportedAccess else { return }
         self.reportedAccess = access
         NotificationCenter.default.post(name: Self.changed, object: nil)
     }
@@ -320,7 +325,8 @@ public final class VisualGramActivation {
                     switch code {
                     case "code_invalid_or_used": text = "Код неверен, отозван или уже привязан к другому устройству."
                     case "trial_already_used": text = "Пробный доступ уже использован на этом устройстве или Telegram-аккаунте."
-                    case "not_linked": text = "Подключите синхронизацию через бота."
+                    case "not_linked", "account_auth_required", "init_data_expired": text = "Telegram пока не подтвердил аккаунт. Проверка повторится автоматически."
+                    case "sync_forbidden": text = "Синхронизация недоступна для этого аккаунта."
                     case "device_already_linked": text = "Устройство уже связано с другим пользователем."
                     case "device_revoked": text = "Доступ для этого устройства отозван."
                     case "already_activated": text = "Устройство уже активировано другим кодом."
@@ -397,8 +403,7 @@ public final class VisualGramActivation {
                         }
                         self.inFlight = false
                         self.lock.lock(); self.grant = grant; self.signedAccess = access; self.grantUptime = startUptime; self.lock.unlock()
-                        self.notify()
-                        if !normalized.isEmpty { VisualGramCloudSync.shared.record("activation_success") }
+                        self.notify(force: true)
                         completion?(nil)
                     }
                 }
@@ -413,7 +418,7 @@ public final class VisualGramActivation {
         } else {
             self.inFlight = false
             self.lock.lock(); self.message = text; self.lock.unlock()
-            self.notify()
+            self.notify(force: true)
         }
         completion?(text)
     }

@@ -180,6 +180,23 @@ assert(senderStore.editGiftDetails(accountId: a, targetPeerId: b, identifier: ou
 assert(senderStore.appearance(accountId: b).gifts.count == 1 && senderStore.appearance(accountId: b).gifts.first?.direction == .received, "editing sender to self replaced ownership with outgoing history")
 assert(senderStore.appearance(accountId: a).gifts.isEmpty)
 
+// Market purchases keep their owned local reference through both payment currencies.
+let marketCraft = VisualGramLocalAppearance()
+marketCraft.values["10"] = .init(enabled: true, stars: 1000)
+marketCraft.values["10"]?.grams = 3_000_000_000
+let starInput = nft(910, chance: 1000)
+let gramInput = nft(911, chance: 1000, grams: 1_000_000_000)
+assert(marketCraft.buyLocalGift(accountId: a, recipientPeerId: a, gift: starInput, price: 100, requireListing: false, now: 1000) == .success)
+assert(marketCraft.buyLocalGiftWithGrams(accountId: a, recipientPeerId: a, gift: gramInput, price: 1_000_000_000, requireListing: false, now: 1001) == .success)
+let starReference = marketCraft.localCraftReference(accountId: a, gift: starInput)!
+let gramReference = marketCraft.localCraftReference(accountId: a, gift: gramInput)!
+assert(VisualGramLocalAppearance.isLocalReference(starReference) && VisualGramLocalAppearance.isLocalReference(gramReference))
+assert(marketCraft.localCraftReference(accountId: b, gift: starInput) == nil)
+assert(marketCraft.craftableLocalGifts(accountId: a, giftId: 42, now: 1002).count == 2)
+if case .success = marketCraft.craftLocalGifts(accountId: a, references: [starReference, gramReference], attributes: attributes, attributePermilles: probabilities, now: 1002, random: { _ in 0 }) {} else { assertionFailure("market-purchased gifts did not craft") }
+assert(marketCraft.appearance(accountId: a).gifts.filter { $0.isHistoryOnly == true }.count == 2)
+assert(marketCraft.appearance(accountId: a).gifts.filter { $0.isCrafted == true }.count == 1)
+
 // A supported regular gift remains craftable after its local upgrade.
 let upgradedCollection = nft(704, chance: 220)
 let regular = StarGift.Gift(id: 42, title: "Cake", availability: .init(total: 1000), releasedBy: nil)

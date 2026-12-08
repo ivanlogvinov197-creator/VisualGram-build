@@ -30,6 +30,11 @@ def source():
 
 STUBS = r'''
 import Foundation
+final class VisualGramCloudSync {
+    static let shared = VisualGramCloudSync()
+    var enabled = false
+    func observeProfile(accountId: Int64, peerId: Int64) {}
+}
 public struct VisualGramUsername: Codable, Equatable {
     public var name: String
     public var purchaseDate: Int32
@@ -58,6 +63,8 @@ public final class VisualGramLocalAppearance {
     private let lock = NSLock()
     private let defaults = UserDefaults(suiteName: UUID().uuidString)!
     private var vaultKey: Data? = Data(repeating: 7, count: 32)
+    private var cloudProfiles: [String: VisualGramAppearance] = [:]
+    private var cloudProfileTimes: [String: TimeInterval] = [:]
     var values: [String: VisualGramAppearance] = [:]
     @discardableResult
     func updateValues(recordOperations: Bool = true, allowWhileLocked: Bool = false, _ change: (inout [String: VisualGramAppearance]) -> Void) -> Bool {

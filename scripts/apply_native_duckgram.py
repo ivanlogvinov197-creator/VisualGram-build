@@ -127,7 +127,7 @@ def apply_duckgram(root):
             self.duckGramWelcomePresented = true
             let theme = AlertControllerTheme(presentationData: self.presentationData)
             let welcomeText = NSMutableAttributedString(string: "Нажми «Чаты» 3 раза подряд.", font: Font.semibold(18), textColor: theme.accentColor)
-            welcomeText.append(NSAttributedString(string: "\n\nТак открывается меню DuckGram: подарки, профиль и балансы.\n\nПробный код на 1 день и подключение синхронизации — в @duckkgrambot.\nВладелец — @litlduck.", font: Font.regular(15), textColor: theme.primaryColor))
+            welcomeText.append(NSAttributedString(string: "\n\nТак открывается меню DuckGram: подарки, профиль и балансы.\n\nВ меню: «Получить пробный доступ». Оформление синхронизируется автоматически.\nВладелец — @litlduck.", font: Font.regular(15), textColor: theme.primaryColor))
             var dismissWelcome: (() -> Void)?
             let welcome = textAlertController(theme: theme,
                 title: NSAttributedString(string: "DuckGram · быстрый старт", font: Font.semibold(20), textColor: theme.primaryColor),
@@ -146,7 +146,7 @@ def apply_duckgram(root):
                 }
             }
             welcome.view.isUserInteractionEnabled = false
-            VisualGramCloudSync.shared.record("onboarding_shown")
+
             tabs.present(welcome, in: .window(.root))
             Queue.mainQueue().after(3.0) { [weak welcomeController = welcome] in
                 welcomeController?.view.isUserInteractionEnabled = true
@@ -172,7 +172,7 @@ def apply_duckgram(root):
 
     override public func containerLayoutUpdated(''')
     replace(root_controller, '            self.pushViewController(visualGramAppearanceController(context: self.context))\n', '''            if !UserDefaults.standard.bool(forKey: Self.duckGramMenuTipSeenKey) {
-                VisualGramCloudSync.shared.record("onboarding_completed")
+
             }
             UserDefaults.standard.set(true, forKey: Self.duckGramMenuTipSeenKey)
             self.duckGramMenuTip?.dismiss()

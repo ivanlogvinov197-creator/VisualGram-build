@@ -96,7 +96,7 @@ def store_source():
     source = delivery.source().split(delivery.CHECKS)[0]
     actual = (ROOT/'native/VisualGramLocalAppearance.swift').read_text(encoding='utf-8')
     update = actual[actual.index('    @discardableResult\n    func updateValues('):actual.index('    public func reset(')]
-    snapshot = actual[actual.index('    private var vaultKey:'):actual.index('    private init()')]
+    snapshot = actual[actual.index('    private var vaultKey:'):actual.index('    private func cloudDeliveryObject(')]
     cipher = (ROOT/'native/VisualGramActivation.swift').read_text(encoding='utf-8')
     cipher = cipher[cipher.index('enum VisualGramAppearanceCipher'):cipher.index('private final class VisualGramActivationSessionDelegate')]
     source = 'import CryptoKit\n' + cipher + source

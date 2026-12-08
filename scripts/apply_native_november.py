@@ -72,6 +72,13 @@ def apply_november(root, project):
     craft = ui / 'Gifts/GiftCraftScreen/Sources/GiftCraftScreen.swift'
     replace(craft, 'let craftContext = CraftGiftsContext(account: context.account, giftId: gift.giftId)', 'let local = VisualGramLocalAppearance.shared.localCraftReference(accountId: context.account.peerId, gift: gift) != nil\n        let craftContext = CraftGiftsContext(account: context.account, giftId: gift.giftId, visualGramLocal: local)')
     replace(craft, 'craftContext.craft(references: references)', 'craftContext.craft(references: references, visualGramAttributePermilles: GiftCraftConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 }).craftAttributePermilles)')
+    # Native market callbacks identify a just-bought asset by slug. A local
+    # purchase must retain the saved instance's message reference instead, or
+    # the local-only craft boundary rejects it as a server-owned input.
+    selection = ui / 'Gifts/GiftCraftScreen/Sources/SelectCraftGiftScreen.swift'
+    for screen in [craft, selection]:
+        replace(screen, '                    reference: .slug(slug: component.gift.slug)\n', '                    reference: VisualGramLocalAppearance.shared.localCraftReference(accountId: component.context.account.peerId, gift: component.gift) ?? .slug(slug: component.gift.slug)\n')
+    replace(selection, '                            let giftItem = GiftItem(gift: uniqueGift, reference: .slug(slug: uniqueGift.slug))\n', '                            let reference = VisualGramLocalAppearance.shared.localCraftReference(accountId: component.context.account.peerId, gift: uniqueGift) ?? .slug(slug: uniqueGift.slug)\n                            let giftItem = GiftItem(gift: uniqueGift, reference: reference)\n')
     # Local consumption and insertion are already committed atomically by the
     # local store. Native optimistic cache updates would delete its history and
     # leak the synthetic result into server-only presentation after disabling it.

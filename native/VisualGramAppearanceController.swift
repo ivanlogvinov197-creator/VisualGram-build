@@ -248,10 +248,10 @@ private final class VisualGramAppearanceActions {
     }
 
     func toggle(_ id: Int32, value: Bool) {
-        if id == 9915 { VisualGramCloudSync.shared.analyticsEnabled = value; self.settingsRevision.set(0); return }
+        if id == 9917 { VisualGramCloudSync.shared.enabled = value; self.settingsRevision.set(0); return }
         guard VisualGramActivation.shared.hasAccess else { self.openActivation(); return }
         if id == 9911 {
-            VisualGramCloudSync.shared.record("feature_used", feature: "ghost")
+
             VisualGramLocalAppearance.shared.update(accountId: self.context.account.peerId) { $0.ghostMode = value }
             return
         }
@@ -286,24 +286,23 @@ private final class VisualGramAppearanceActions {
 
     func openCloudSync() {
         let sync = VisualGramCloudSync.shared
-        let alert = UIAlertController(title: "Синхронизация", message: sync.statusText + "\n\nПодключи все устройства к одному Telegram-аккаунту в боте. Сохраняются подарки, оформление, балансы и история. При одновременном изменении одного поля приоритет у изменений этого устройства; последние версии хранятся на сервере.", preferredStyle: .alert)
+        let alert = UIAlertController(title: "Синхронизация", message: sync.statusText + "\n\nОформление каждого Telegram-аккаунта сохраняется отдельно. Другие пользователи DuckGram видят опубликованное оформление и получают отправленные им подарки. Балансы и история сохраняются только в личной резервной копии.", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Подключить через бота", style: .default, handler: { [weak self] _ in
-            sync.connect { [weak self] url, text in
-                guard let self else { return }
-                let prompt = UIAlertController(title: "Подключение устройства", message: text, preferredStyle: .alert)
-                prompt.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
-                if let url { prompt.addAction(UIAlertAction(title: "Открыть бота", style: .default, handler: { [weak self] _ in
-                    guard let self, let controller = self.controller else { return }
-                    self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: url, forceExternal: false, presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
-                })) }
-                self.presentNative(prompt)
-            }
-        }))
-        alert.addAction(UIAlertAction(title: "Синхронизировать", style: .default, handler: { [weak self] _ in
-            sync.synchronize(force: true)
-            self?.message("Синхронизация запущена. Результат появится при повторном открытии этого раздела.")
-        }))
+        if sync.enabled {
+            alert.addAction(UIAlertAction(title: "Синхронизировать", style: .default, handler: { _ in sync.synchronize(force: true) }))
+        }
+        self.presentNative(alert)
+    }
+
+    func openOfficialBots() {
+        let alert = UIAlertController(title: "Официальные боты DuckGram", message: "Покупай доступ только в наших ботах.", preferredStyle: .actionSheet)
+        for (title, username) in [("Звёзды · @duckkgrambot", "duckkgrambot"), ("СБП / крипта · @duckgrampaybot", "duckgrampaybot")] {
+            alert.addAction(UIAlertAction(title: title, style: .default, handler: { [weak self] _ in
+                guard let self, let controller = self.controller else { return }
+                self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: "https://t.me/" + username, forceExternal: false, presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
+            }))
+        }
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
         self.presentNative(alert)
     }
 
@@ -332,7 +331,7 @@ private final class VisualGramAppearanceActions {
         alert.addAction(UIAlertAction(title: "Проверить", style: .default, handler: { [weak self] _ in
             activation.refresh { [weak self] error in self?.message(error ?? activation.statusText) }
         }))
-        alert.addAction(UIAlertAction(title: "Получить пробный код / купить", style: .default, handler: { [weak self] _ in
+        alert.addAction(UIAlertAction(title: "Получить пробный доступ", style: .default, handler: { [weak self] _ in
             guard let self, let controller = self.controller else { return }
             self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: "https://t.me/duckkgrambot", forceExternal: false, presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
         }))
@@ -371,23 +370,24 @@ private final class VisualGramAppearanceActions {
     }
 
     func open(_ id: Int32) {
-        if id == 905 { VisualGramCloudSync.shared.record("feature_used", feature: "guide"); self.showGuide(); return }
+        if id == 905 { self.showGuide(); return }
         if (910..<(910 + Int32(VisualGramGuide.topics.count))).contains(id) { self.showGuide(topic: Int(id - 910)); return }
-        if id == 9914 { VisualGramCloudSync.shared.record("feature_used", feature: "sync"); self.openCloudSync(); return }
+        if id == 9914 { self.openCloudSync(); return }
         if id == 1000 { self.openActivation(); return }
-        if id == 9912, let controller = self.controller {
+        if id == 9912 { self.openOfficialBots(); return }
+        if id == 9918, let controller = self.controller {
             self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: "https://t.me/duckkgrambot", forceExternal: false, presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
             return
         }
         guard VisualGramActivation.shared.hasAccess else { self.openActivation(); return }
-        if id == 9910 { VisualGramCloudSync.shared.record("feature_used", feature: "other"); self.activeSection.set(3); return }
+        if id == 9910 { self.activeSection.set(3); return }
         if (900...902).contains(id) {
-            VisualGramCloudSync.shared.record("feature_used", feature: ["profile", "gifts", "balances"][Int(id - 900)])
+
             self.activeSection.set(id - 900); return
         }
 
         switch id {
-        case 907: VisualGramCloudSync.shared.record("feature_used", feature: "channels"); self.controller?.push(visualGramChannelsMenuController(context: self.context))
+        case 907: self.controller?.push(visualGramChannelsMenuController(context: self.context))
         case 909: self.selectConfiguredNFT()
         case 3: self.configureVerification()
         case 4: self.selectEmoji()
@@ -1316,7 +1316,8 @@ private final class VisualGramAppearanceActions {
 
 func visualGramAppearanceController(context: AccountContext) -> ViewController {
     VisualGramActivation.shared.start(vendorIdentifier: UIDevice.current.identifierForVendor?.uuidString, isForeground: UIApplication.shared.applicationState != .background, activeNotification: UIApplication.didBecomeActiveNotification, backgroundNotification: UIApplication.didEnterBackgroundNotification)
-    VisualGramCloudSync.shared.record("menu_open")
+
+    VisualGramActivation.shared.refresh()
     let actions = VisualGramAppearanceActions(context: context)
     let signal = combineLatest(context.sharedContext.presentationData, VisualGramLocalAppearance.shared.changes, actions.expandedLists.get(), actions.activeSection.get(), actions.settingsRevision.get())
     |> deliverOnMainQueue
@@ -1333,7 +1334,8 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
             add(905, 0, "Гайд", .button(""))
         }
         let hasAccess = VisualGramActivation.shared.hasAccess
-        if activeSection == -1 || !hasAccess { add(1000, hasAccess ? -2 : 0, "Активация", .button("")) }
+        let paidAccess = VisualGramActivation.shared.isPaidAccess
+        if !paidAccess && (activeSection == -1 || !hasAccess) { add(1000, hasAccess ? -2 : 0, "Активация", .button(VisualGramActivation.shared.statusText)) }
         if activeSection == -1 { add(9914, 0, "Синхронизация и восстановление", .button("")) }
         if hasAccess {
         add(7, -1, "Выбор профиля", .button(actions.targetTitle))
@@ -1366,8 +1368,6 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
                 add(27, 2, "Мои подарки", .button("")); add(26, 2, "История операций", .button(""))
             case 3:
                 add(9914, 0, "Синхронизация и восстановление", .button(""))
-                add(9915, 1, "Аналитика использования", .toggle(VisualGramCloudSync.shared.analyticsEnabled))
-                add(9916, 1, "События открытия меню, использования разделов и синхронизации. Без текста сообщений, контактов и содержимого подарков. Можно отключить.", .info)
                 add(9911, 0, "Режим призрака", .toggle(VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).ghostMode ?? false))
             default:
                 add(30, 0, "Баланс звёзд", .button(value.stars.map(String.init) ?? "Настоящий баланс"))
@@ -1380,9 +1380,12 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
         }
         }
         if activeSection == -1 {
-            add(9915, 98, "Аналитика использования", .toggle(VisualGramCloudSync.shared.analyticsEnabled))
-            add(9913, 99, "Пробный код на 1 день — в @duckkgrambot. Один раз на Telegram-аккаунт и устройство.", .info)
-            add(9912, 99, "Купить доступ", .button("@duckkgrambot"))
+            add(9917, 97, "Синхронизация", .toggle(VisualGramCloudSync.shared.enabled))
+            if !paidAccess {
+                add(9918, 98, "Получить пробный доступ", .button("@duckkgrambot"))
+                add(9913, 99, "Покупай доступ только в наших ботах: @duckkgrambot — звёзды; @duckgrampaybot — СБП и крипта.", .info)
+                add(9912, 99, "Купить доступ", .button(""))
+            }
         }
         entries.sort()
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(activeSection == -1 ? "DuckGram" : ["Профиль", "Подарки", "Балансы", "Прочее"][Int(activeSection)]), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))

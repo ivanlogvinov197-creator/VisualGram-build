@@ -28,6 +28,8 @@ def apply(root, project):
     replace(account_context, '    private var experimentalUISettingsDisposable: Disposable?\n', '    private var experimentalUISettingsDisposable: Disposable?\n    private var visualGramGiftDelivery: VisualGramGiftDelivery?\n')
     replace(account_context, '        }\n    }\n\n    deinit {\n        MessageWidgetAppConfiguration.set(nil, owner: self.messageWidgetSwitchesOwner)', '        }\n        if !temp { self.visualGramGiftDelivery = VisualGramGiftDelivery(context: self) }\n    }\n\n    deinit {\n        MessageWidgetAppConfiguration.set(nil, owner: self.messageWidgetSwitchesOwner)')
     replace(account_context, '        self.experimentalUISettingsDisposable?.dispose()\n', '        self.experimentalUISettingsDisposable?.dispose()\n        self.visualGramGiftDelivery?.stop()\n')
+    from apply_native_account_sync import apply_account_sync
+    apply_account_sync(root, project)
     replace(peer / "BUILD", '    deps = [\n', '    deps = [\n        "//submodules/TelegramUI/Components/Gifts/GiftOptionsScreen",\n')
 
     data = peer.parent / "PeerInfoData/Sources/PeerInfoData.swift"

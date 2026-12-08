@@ -63,144 +63,249 @@ enum VisualGramCloudMerge {
 
 public final class VisualGramCloudSync {
     public static let shared = VisualGramCloudSync()
-    private var export: (() -> Data?)?
-    private var install: ((Data, Data) -> Bool)?
+    public static let changed = Notification.Name("DuckGram.accountSync.changed.v1")
+    public typealias Authenticator = (String, @escaping (String?) -> Void) -> Void
+    private final class Account {
+        let authenticate: Authenticator
+        var token: String?
+        var key: Data?
+        var busy = false
+        var nextAttempt: TimeInterval = 0
+        var generation = 0
+        var pendingProfiles = Set<Int64>()
+        var disabling = false
+        init(authenticate: @escaping Authenticator) { self.authenticate = authenticate }
+    }
+    private var accounts: [Int64: Account] = [:]
+    private var export: ((Int64) -> Data?)?
+    private var install: ((Int64, Data, Data) -> Bool)?
+    private var publish: ((Int64) -> [String: Any]?)?
+    private var receive: ((Int64, [[String: Any]]) -> Bool)?
+    private var sent: ((Int64, String) -> Void)?
+    private var installPublic: ((Int64, [String: Any]) -> Void)?
+    private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
-    private var inFlight = false
-    private var retry = 0
-    private var syncAgain = false
-    private var observer: NSObjectProtocol?
-    private var storeObserver: NSObjectProtocol?
     private var pendingSave: DispatchWorkItem?
-    private var lastAttempt: TimeInterval = 0
     private let defaults = UserDefaults.standard
-    private var message = "Не подключена. Данные пока сохраняются на этом iPhone."
-    private var events: [[String: String]] = []
-    public var statusText: String { return self.message }
-    public var analyticsEnabled: Bool {
-        get { return self.defaults.object(forKey: "DuckGram.analytics.enabled.v1") as? Bool ?? true }
-        set { self.defaults.set(newValue, forKey: "DuckGram.analytics.enabled.v1"); if !newValue { self.events = []; self.saveEvents() } }
+    private var message = "Оформление сохраняется автоматически для каждого Telegram-аккаунта."
+    private var outgoing: [Int64: [[String: Any]]] = [:]
+    public var statusText: String { self.message }
+    public var enabled: Bool {
+        get { self.defaults.object(forKey: "DuckGram.accountSync.enabled.v1") as? Bool ?? true }
+        set {
+            guard Thread.isMainThread else { DispatchQueue.main.async { self.enabled = newValue }; return }
+            self.defaults.set(newValue, forKey: "DuckGram.accountSync.enabled.v1")
+            self.pendingSave?.cancel()
+            self.message = newValue ? "Синхронизация включена." : "Синхронизация выключена. Данные на устройстве сохранены."
+            for account in self.accounts.values { account.disabling = !newValue }
+            self.notify(); self.synchronize(force: true)
+        }
     }
     private init() {
-        self.events = Array((self.defaults.array(forKey: "DuckGram.analytics.queue.v1") as? [[String: String]] ?? []).suffix(100))
+        // Retire the old analytics queue without sending any of it.
+        self.defaults.removeObject(forKey: "DuckGram.analytics.queue.v1")
+        self.defaults.removeObject(forKey: "DuckGram.analytics.enabled.v1")
     }
-    func configure(export: @escaping () -> Data?, install: @escaping (Data, Data) -> Bool) {
+    private func notify() { NotificationCenter.default.post(name: Self.changed, object: nil) }
+    func configure(export: @escaping (Int64) -> Data?, install: @escaping (Int64, Data, Data) -> Bool,
+                   publish: @escaping (Int64) -> [String: Any]?, receive: @escaping (Int64, [[String: Any]]) -> Bool,
+                   installPublic: @escaping (Int64, [String: Any]) -> Void, sent: @escaping (Int64, String) -> Void) {
         DispatchQueue.main.async { [self] in
             guard self.export == nil else { return }
-            self.export = export; self.install = install
-            self.observer = NotificationCenter.default.addObserver(forName: VisualGramActivation.changed, object: nil, queue: .main) { [weak self] _ in self?.synchronize() }
-            self.timer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in self?.synchronize() }
-            self.storeObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VisualGramAppearanceSaved.v1"), object: nil, queue: .main) { [weak self] _ in
-                guard let self else { return }
-                self.pendingSave?.cancel()
-                let work = DispatchWorkItem { [weak self] in self?.synchronize(force: true) }
-                self.pendingSave = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+            self.export = export; self.install = install; self.publish = publish; self.receive = receive; self.installPublic = installPublic; self.sent = sent
+            for name in [VisualGramActivation.changed, Notification.Name("VisualGramAppearanceSaved.v1")] {
+                self.observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    guard let self else { return }
+                    self.pendingSave?.cancel()
+                    let work = DispatchWorkItem { [weak self] in self?.synchronize(force: true) }
+                    self.pendingSave = work; DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+                })
             }
-            self.record("app_open"); self.synchronize()
+            self.timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.synchronize() }
+            self.synchronize(force: true)
         }
     }
-    private func saveEvents() { self.defaults.set(self.events, forKey: "DuckGram.analytics.queue.v1") }
-    public func record(_ kind: String, feature: String? = nil) {
+    public func register(accountId: Int64, authenticate: @escaping Authenticator) {
+        if !Thread.isMainThread { DispatchQueue.main.async { self.register(accountId: accountId, authenticate: authenticate) }; return }
+        guard accountId > 0 else { return }
+        self.accounts[accountId]?.generation &+= 1
+        let account = Account(authenticate: authenticate)
+        if !self.enabled {
+            account.token = self.defaults.string(forKey: "DuckGram.accountSync.deviceToken.v1.\(accountId)")
+            account.disabling = account.token != nil
+        }
+        self.accounts[accountId] = account
+        self.synchronize(force: true)
+    }
+    public func unregister(accountId: Int64) {
+        if !Thread.isMainThread { DispatchQueue.main.async { self.unregister(accountId: accountId) }; return }
+        self.accounts[accountId]?.generation &+= 1; self.accounts.removeValue(forKey: accountId)
+        self.outgoing.removeValue(forKey: accountId)
+    }
+    public func observeProfile(accountId: Int64, peerId: Int64) {
         DispatchQueue.main.async {
-            guard self.analyticsEnabled else { return }
-            let allowed = ["app_open", "menu_open", "onboarding_shown", "onboarding_completed", "feature_used", "sync_success", "sync_failed", "activation_success", "activation_failed"]
-            guard allowed.contains(kind) else { return }
-            var event = ["id": UUID().uuidString, "kind": kind, "version": (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "13.5") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0") + ")"]
-            if let feature, ["profile", "gifts", "balances", "channels", "other", "ghost", "guide", "sync"].contains(feature) { event["feature"] = feature }
-            self.events.append(event); self.events = Array(self.events.suffix(100)); self.saveEvents()
+            guard self.enabled, peerId > 0, peerId != accountId, let account = self.accounts[accountId], account.pendingProfiles.count < 100 else { return }
+            account.pendingProfiles.insert(peerId)
         }
     }
-    public func connect(completion: @escaping (String?, String) -> Void) {
-        VisualGramActivation.shared.cloudRequest("/v2/cloud/pair/start", body: [:]) { result in
-            switch result {
-            case let .failure(error): completion(nil, error.localizedDescription)
-            case let .success(object):
-                if object["linked"] as? Bool == true { self.synchronize(force: true); completion(nil, "Устройство уже подключено."); return }
-                guard let token = object["token"] as? String, token.count == 43, token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }), let code = object["verification"] as? String else { completion(nil, "Не удалось получить ссылку подключения."); return }
-                completion("https://t.me/duckkgrambot?start=sync_" + token, "Код проверки: " + code + ". Сверь его в боте и подтверди устройство. Затем вернись сюда и нажми «Синхронизировать».")
-            }
+    func queueGift(accountId: Int64, recipient: Int64, id: String, gift: [String: Any]) {
+        DispatchQueue.main.async {
+            guard self.enabled, self.accounts[accountId] != nil, recipient > 0, recipient != accountId,
+                  UUID(uuidString: id) != nil else { return }
+            if self.outgoing[accountId]?.contains(where: { $0["id"] as? String == id }) == true { return }
+            self.outgoing[accountId, default: []].append(["id": id, "recipient": recipient, "gift": gift])
+            self.synchronize(force: true)
         }
     }
     public func synchronize(force: Bool = false) {
         if !Thread.isMainThread { DispatchQueue.main.async { self.synchronize(force: force) }; return }
         guard VisualGramActivation.shared.isForegroundForCloud else { return }
-        guard !self.inFlight else { self.syncAgain = self.syncAgain || force; return }
-        guard force || ProcessInfo.processInfo.systemUptime - self.lastAttempt >= 10 else { return }
-        self.lastAttempt = ProcessInfo.processInfo.systemUptime
-        self.inFlight = true
-        VisualGramActivation.shared.cloudRequest("/v2/cloud/pair/status", body: [:]) { result in
-            switch result {
-            case let .failure(error): self.finish(error.localizedDescription)
-            case let .success(object):
-                guard object["linked"] as? Bool == true, let owner = object["buyer"] as? NSNumber, let encoded = object["key"] as? String, let key = Data(base64Encoded: encoded), key.count == 32 else { self.message = "Не подключена. Подключи устройство через @duckkgrambot."; self.finish(nil); return }
-                guard VisualGramActivation.shared.hasAccess else {
-                    self.message = "Устройство подключено. Проверяем доступ."
-                    VisualGramActivation.shared.refresh { error in self.finish(error); if error == nil && VisualGramActivation.shared.hasAccess { self.synchronize(force: true) } else if error == nil { self.message = "Устройство подключено. Введи код доступа в разделе «Активация»." } }
-                    return
+        for (id, account) in self.accounts where !account.busy {
+            if !self.enabled {
+                guard account.disabling, let token = account.token else { continue }
+                account.busy = true
+                self.request(id, account, "disable", ["account_token": token]) { result in
+                    account.busy = false
+                    if case .success = result {
+                        account.disabling = false; account.token = nil; account.key = nil
+                        self.defaults.removeObject(forKey: "DuckGram.accountSync.deviceToken.v1.\(id)")
+                    }
                 }
-                self.pull(owner: owner.stringValue, key: key)
+                continue
+            }
+            guard force || ProcessInfo.processInfo.systemUptime >= account.nextAttempt else { continue }
+            account.busy = true; account.nextAttempt = ProcessInfo.processInfo.systemUptime + 20
+            if account.token == nil { self.authenticate(id, account) } else { self.pull(id, account, retry: 0) }
+        }
+    }
+    private func request(_ id: Int64, _ account: Account, _ path: String, _ body: [String: Any], completion: @escaping (Result<[String: Any], Error>) -> Void) {
+        let generation = account.generation
+        VisualGramActivation.shared.cloudRequest("/v2/cloud/account/" + path, body: body) { result in
+            guard self.accounts[id] === account, account.generation == generation else { return }
+            completion(result)
+        }
+    }
+    private func authenticate(_ id: Int64, _ account: Account) {
+        self.request(id, account, "challenge", [:]) { result in
+            guard self.enabled else { account.busy = false; self.synchronize(force: true); return }
+            guard case let .success(object) = result, let nonce = object["nonce"] as? String else { self.finish(id, account, result: result); return }
+            let generation = account.generation
+            account.authenticate(nonce) { initData in
+                DispatchQueue.main.async {
+                    guard self.accounts[id] === account, generation == account.generation else { return }
+                    guard self.enabled else { account.busy = false; self.synchronize(force: true); return }
+                    guard let initData else { self.finish(id, account, error: "Telegram не подтвердил аккаунт. Синхронизация повторится автоматически."); return }
+                    self.request(id, account, "auth", ["init_data": initData]) { result in
+                        guard case let .success(object) = result else { self.finish(id, account, result: result); return }
+                        guard (object["account_id"] as? NSNumber)?.int64Value == id,
+                              let token = object["account_token"] as? String, token.count >= 32,
+                              let encoded = object["key"] as? String, let key = Data(base64Encoded: encoded), key.count == 32 else {
+                            self.finish(id, account, error: "Не удалось подтвердить принадлежность аккаунта."); return
+                        }
+                        account.token = token; account.key = key
+                        // This token is also bound to the hardware-proved device on the server.
+                        self.defaults.set(token, forKey: "DuckGram.accountSync.deviceToken.v1.\(id)")
+                        if !self.enabled { account.busy = false; account.disabling = true; self.synchronize(force: true); return }
+                        VisualGramActivation.shared.refresh { error in
+                            guard self.accounts[id] === account, generation == account.generation else { return }
+                            if let error { self.finish(id, account, error: error) } else { self.pull(id, account, retry: 0) }
+                        }
+                    }
+                }
             }
         }
     }
-    private func aad(_ owner: String) -> Data { Data(("duckgram-cloud-v1:" + owner).utf8) }
-    private func open(_ data: Data, key: Data, owner: String) throws -> Data {
-        try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: SymmetricKey(data: key), authenticating: self.aad(owner))
+    private func seal(_ data: Data, key: Data, id: Int64) throws -> Data {
+        guard let combined = try AES.GCM.seal(data, using: SymmetricKey(data: key), authenticating: Data("duckgram-account-v1:\(id)".utf8)).combined else { throw CocoaError(.coderInvalidValue) }; return combined
     }
-    private func seal(_ data: Data, key: Data, owner: String) throws -> Data {
-        guard let result = try AES.GCM.seal(data, using: SymmetricKey(data: key), authenticating: self.aad(owner)).combined else { throw CocoaError(.coderInvalidValue) }; return result
+    private func open(_ data: Data, key: Data, id: Int64) throws -> Data {
+        try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: SymmetricKey(data: key), authenticating: Data("duckgram-account-v1:\(id)".utf8))
     }
-    private func pull(owner: String, key: Data) {
-        VisualGramActivation.shared.cloudRequest("/v2/cloud/pull", body: [:]) { result in
+    private func pull(_ id: Int64, _ account: Account, retry: Int) {
+        guard self.enabled, VisualGramActivation.shared.hasAccess, let token = account.token, let key = account.key else { account.busy = false; return }
+        self.request(id, account, "pull", ["account_token": token]) { result in
             do {
                 let object = try result.get()
-                guard let revision = object["revision"] as? NSNumber, revision.int64Value >= 0, let local = self.export?() else { throw CocoaError(.coderInvalidValue) }
+                guard let revision = object["revision"] as? NSNumber, revision.int64Value >= 0 else { throw CocoaError(.coderInvalidValue) }
+                guard let local = self.export?(id) else { self.finish(id, account, error: "Ожидаем доступ к защищённому хранилищу."); return }
                 let remote: Data
                 if revision.int64Value == 0 { remote = Data("{}".utf8) }
                 else {
                     guard let encoded = object["ciphertext"] as? String, let encrypted = Data(base64Encoded: encoded) else { throw CocoaError(.coderInvalidValue) }
-                    remote = try self.open(encrypted, key: key, owner: owner)
+                    remote = try self.open(encrypted, key: key, id: id)
                 }
-                let baselineName = "DuckGram.cloud.base.v1." + owner
-                let baseline: Data
-                if let saved = self.defaults.data(forKey: baselineName) { baseline = try self.open(saved, key: key, owner: owner) }
-                else { baseline = Data("{}".utf8) }
-                let b = try JSONSerialization.jsonObject(with: baseline), l = try JSONSerialization.jsonObject(with: local), r = try JSONSerialization.jsonObject(with: remote)
+                let baselineName = "DuckGram.accountSync.base.v1.\(id)"
+                let base = try self.defaults.data(forKey: baselineName).map { try self.open($0, key: key, id: id) } ?? Data("{}".utf8)
+                let b = try JSONSerialization.jsonObject(with: base), l = try JSONSerialization.jsonObject(with: local), r = try JSONSerialization.jsonObject(with: remote)
                 guard let merged = VisualGramCloudMerge.merge(base: b, local: l, remote: r) as? [String: Any] else { throw CocoaError(.coderInvalidValue) }
                 let mergedData = try JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys])
-                let ciphertext = try self.seal(mergedData, key: key, owner: owner)
-                guard ciphertext.count <= 8 * 1024 * 1024 else { self.finish("Резервная копия больше 8 МБ. Данные на устройстве сохранены."); return }
-                // Persist locally only if no action changed the store during the request.
-                guard self.install?(mergedData, local) == true else { self.finish("Оформление изменилось. Синхронизация повторится."); return }
-                self.defaults.set(try self.seal(remote, key: key, owner: owner), forKey: baselineName)
-                if VisualGramCloudMerge.equal(merged, r) {
-                    self.retry = 0; self.message = "Синхронизировано. Данные сохранены на сервере."; self.finish(nil); return
+                guard mergedData.count <= 8 * 1024 * 1024 - 28, self.enabled, self.install?(id, mergedData, local) == true else { self.finish(id, account, error: "Данные изменились во время синхронизации. Повторим позже."); return }
+                if let deliveries = object["deliveries"] as? [[String: Any]], !deliveries.isEmpty {
+                    guard self.receive?(id, deliveries) == true else { self.finish(id, account, error: "Не удалось сохранить полученный подарок. Повторим позже."); return }
                 }
-                VisualGramActivation.shared.cloudRequest("/v2/cloud/push", body: ["revision": revision, "ciphertext": ciphertext.base64EncodedString()]) { result in
+                guard let finalData = self.export?(id), finalData.count <= 8 * 1024 * 1024 - 28,
+                      let appearance = self.publish?(id) else { self.finish(id, account, error: "Данные изменились во время синхронизации. Повторим позже."); return }
+                let cipher = try self.seal(finalData, key: key, id: id)
+                self.request(id, account, "push", ["account_token": token, "revision": revision, "ciphertext": cipher.base64EncodedString(), "appearance": appearance]) { result in
                     do {
                         let response = try result.get()
                         if response["conflict"] as? Bool == true {
-                            self.retry += 1
-                            if self.retry <= 3 { self.pull(owner: owner, key: key) } else { self.retry = 0; self.finish("Другое устройство обновляет данные. Повторим синхронизацию позже.") }
-                            return
+                            if retry < 3 { self.pull(id, account, retry: retry + 1) } else { self.finish(id, account, error: "Другое устройство обновляет данные. Повторим позже.") }; return
                         }
                         guard (response["revision"] as? NSNumber)?.int64Value == revision.int64Value + 1 else { throw CocoaError(.coderInvalidValue) }
-                        self.defaults.set(ciphertext, forKey: baselineName)
-                        self.retry = 0; self.message = "Синхронизировано. Данные сохранены на сервере."; self.record("sync_success"); self.finish(nil)
-                    } catch { self.finish(error.localizedDescription) }
+                        self.defaults.set(cipher, forKey: baselineName)
+                        let ids = (object["deliveries"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+                        self.afterPush(id, account, token: token, ack: ids)
+                    } catch {
+                        if (error as NSError).code == 401 { account.token = nil; account.key = nil }
+                        self.finish(id, account, error: error.localizedDescription)
+                    }
                 }
-            } catch { self.finish("Не удалось восстановить резервную копию. Данные на устройстве сохранены.") }
+            } catch {
+                        if (error as NSError).code == 401 { account.token = nil; account.key = nil }
+                        self.finish(id, account, error: error.localizedDescription)
+                    }
         }
     }
-    private func finish(_ error: String?) {
-        self.inFlight = false
-        if let error { self.message = error; self.record("sync_failed") }
-        if self.analyticsEnabled && !self.events.isEmpty {
-            let batch = Array(self.events.prefix(40)); let ids = Set(batch.compactMap { $0["id"] })
-            VisualGramActivation.shared.cloudRequest("/v2/cloud/events", body: ["events": batch]) { result in
-                if case .success = result { self.events.removeAll { ids.contains($0["id"] ?? "") }; self.saveEvents() }
+    private func afterPush(_ id: Int64, _ account: Account, token: String, ack: [String]) {
+        if !ack.isEmpty {
+            self.request(id, account, "ack", ["account_token": token, "ids": ack]) { result in
+                guard case .success = result else { self.finish(id, account, result: result); return }
+                self.sendNextGift(id, account, token: token)
             }
+        } else { self.sendNextGift(id, account, token: token) }
+    }
+    private func sendNextGift(_ id: Int64, _ account: Account, token: String) {
+        guard self.enabled else { account.busy = false; self.synchronize(force: true); return }
+        if var gift = self.outgoing[id]?.first {
+            gift["account_token"] = token
+            self.request(id, account, "gift", gift) { result in
+                guard case .success = result else { self.finish(id, account, result: result); return }
+                if let sentId = self.outgoing[id]?.first?["id"] as? String { self.sent?(id, sentId) }
+                self.outgoing[id]?.removeFirst(); self.sendNextGift(id, account, token: token)
+            }; return
         }
-        if self.syncAgain { self.syncAgain = false; self.synchronize(force: true) }
+        let peers = Array(account.pendingProfiles.prefix(100)); account.pendingProfiles.subtract(peers)
+        guard !peers.isEmpty else { self.finish(id, account); return }
+        self.request(id, account, "public", ["account_token": token, "accounts": peers]) { result in
+            if case let .success(object) = result, var profiles = object["profiles"] as? [String: Any] {
+                for peer in peers where profiles[String(peer)] == nil { profiles[String(peer)] = NSNull() }
+                if self.enabled { self.installPublic?(id, profiles) }
+            }
+            else { account.pendingProfiles.formUnion(peers) }
+            self.finish(id, account, result: result)
+        }
+    }
+    private func finish(_ id: Int64, _ account: Account, result: Result<[String: Any], Error>) {
+        if case let .failure(error) = result {
+            if (error as NSError).code == 401 { account.token = nil; account.key = nil }
+            self.finish(id, account, error: error.localizedDescription)
+        } else { self.finish(id, account) }
+    }
+    private func finish(_ id: Int64, _ account: Account, error: String? = nil) {
+        account.busy = false
+        self.message = error ?? "Синхронизировано. Оформление сохранено для Telegram-аккаунта."
+        self.notify()
+        if !self.enabled && account.disabling { self.synchronize(force: true) }
     }
 }
