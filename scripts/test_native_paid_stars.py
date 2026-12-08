@@ -221,7 +221,7 @@ print("PASS: stock payment confirmation commits once, checks draft, remembers on
 def source():
     root = Path(__file__).resolve().parents[1] / "native"
     appearance = (root / "VisualGramLocalAppearance.swift").read_text(encoding="utf-8")
-    history_model = appearance[appearance.index("public struct VisualGramGift:"):appearance.index("    public enum Direction:")] + "}\n"
+    history_model = appearance[appearance.index("public struct VisualGramGift:"):appearance.index("    public var isBurnedCollectible:")] + '    public var assetIdentifier: String { "sample" }\n}\n'
     method_start = appearance.index("    @discardableResult\n    func updateValues(")
     update = appearance[method_start:appearance.index("    public func reset(", method_start)]
     wallet = (root / "VisualGramWallet.swift").read_text(encoding="utf-8")
@@ -235,6 +235,11 @@ def source():
 
 STUBS = r'''
 import Foundation
+final class VisualGramCloudSync {
+    static let shared = VisualGramCloudSync()
+    var enabled = false
+    func observeProfile(accountId: Int64, peerId: Int64) {}
+}
 public typealias MessageTextEntity = Int
 public enum StarGift: Codable, Equatable { case sample }
 public enum TelegramPaidReactionPrivacy: Equatable {
@@ -298,6 +303,8 @@ public struct Message {
 public enum StatsGraph { case Loaded(token: String?, data: String) }
 public struct VisualGramAppearance: Codable, Equatable {
     var enabled = true
+    var gifts: [VisualGramGift] = []
+    var cloudGiftOutbox: [VisualGramGift]?
     var stars: Int64?
     var paidChatMessages: [String: [VisualGramPaidChatMessage]]?
     var paidPostReactions: [String: Int32]?
@@ -417,6 +424,24 @@ assert(columns.count == 2 && columns.allSatisfy { $0.count == 366 })
 assert(columns[1].dropFirst().compactMap { $0 as? Int }.reduce(0, +) == 500)
 assert(VisualGramStarsStatistics(appearance: .init(stars: 0), now: now)?.incomingGraph == nil)
 assert(VisualGramStarsStatistics(appearance: .init(stars: nil), now: now) == nil)
+// The actual shared transaction must persist the new outbox atomically.
+let queueStore = VisualGramLocalAppearance()
+queueStore.values["10"] = .init(stars: 0)
+VisualGramCloudSync.shared.enabled = true
+let outgoing = VisualGramGift(gift: .sample, counterpartyId: 20, direction: .sent, date: now, text: "gift")
+assert(queueStore.updateValues { $0["10"]?.gifts.append(outgoing) })
+assert(queueStore.values["10"]?.cloudGiftOutbox?.map { $0.identifier } == [outgoing.identifier])
+assert(queueStore.updateValues { $0["10"]?.gifts.append(outgoing) })
+assert(queueStore.values["10"]?.cloudGiftOutbox?.count == 1, "retry duplicated queued gift")
+let beforeFailedWrite = queueStore.values
+queueStore.allowWrite = false
+let failedGift = VisualGramGift(gift: .sample, counterpartyId: 20, direction: .sent, date: now, text: "failed")
+assert(!queueStore.updateValues { $0["10"]?.gifts.append(failedGift) })
+assert(queueStore.values == beforeFailedWrite, "failed storage published a gift")
+let savedOutbox = try JSONEncoder().encode(queueStore.values)
+let restoredOutbox = try JSONDecoder().decode([String: VisualGramAppearance].self, from: savedOutbox)
+assert(restoredOutbox["10"]?.cloudGiftOutbox?.first?.identifier == outgoing.identifier)
+VisualGramCloudSync.shared.enabled = false
 print("PASS: visual Stars atomic spending, isolated chat/reaction records, history, and daily chart")
 '''
 

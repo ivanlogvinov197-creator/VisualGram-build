@@ -24,6 +24,17 @@ def source():
 
 STUBS = r'''
 import Foundation
+final class VisualGramCloudSync {
+    static let shared = VisualGramCloudSync()
+    var enabled = false
+    func observeProfile(accountId: Int64, peerId: Int64) {}
+}
+public struct VisualGramGift: Codable, Equatable {
+    enum Direction: String, Codable { case received, sent }
+    var direction: Direction
+    var counterpartyId: Int64?
+    var identifier: String
+}
 
 enum Namespaces {
     enum Peer {
@@ -41,6 +52,8 @@ public enum EnginePeer {
 }
 public struct VisualGramAppearance: Codable, Equatable {
     var enabled = false
+    var gifts: [VisualGramGift] = []
+    var cloudGiftOutbox: [VisualGramGift]?
     var scheduledGifts: [Schedule]?
     var hiddenChatGifts: [String: Set<String>]?
 __CHANNEL_FIELD__
@@ -61,6 +74,8 @@ enum Queue {
 struct Revision { func set(_ value: Int) {} }
 public final class VisualGramLocalAppearance: @unchecked Sendable {
     let lock = NSLock()
+    private var cloudProfiles: [String: VisualGramAppearance] = [:]
+    private var cloudProfileTimes: [String: TimeInterval] = [:]
     var values: [String: VisualGramAppearance]
     var vaultKey: Data? = Data()
     var revisionValue = 0
@@ -123,7 +138,7 @@ assert(store.visualChannel(accountId: account, sourcePeerId: additional)?.proper
 assert(store.visualChannels(accountId: other).isEmpty)
 assert(!store.addVisualChannelPost(accountId: other, sourcePeerId: source, text: "different account", now: 15))
 assert(!store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: " \n ", now: 15))
-assert(!store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: String(repeating: "🦆", count: 2049), now: 15))
+assert(!store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: String(repeating: "рџ¦†", count: 2049), now: 15))
 assert(store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: "First\npost", now: 15))
 assert(store.addVisualChannelPost(accountId: account, sourcePeerId: source, text: "Second", now: 15))
 let first = store.visualChannel(accountId: account, sourcePeerId: source)!.posts[0]

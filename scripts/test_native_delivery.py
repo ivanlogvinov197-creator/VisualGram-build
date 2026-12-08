@@ -30,11 +30,6 @@ def source():
 
 STUBS = r'''
 import Foundation
-final class VisualGramCloudSync {
-    static let shared = VisualGramCloudSync()
-    var enabled = false
-    func observeProfile(accountId: Int64, peerId: Int64) {}
-}
 public struct VisualGramUsername: Codable, Equatable {
     public var name: String
     public var purchaseDate: Int32
