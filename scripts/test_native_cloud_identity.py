@@ -94,9 +94,18 @@ for raw in rawIds {
     assert(VisualGramCloudIdentity.localPeerId(accountId:raw)==local.toInt64())
     assert(PeerId(VisualGramCloudIdentity.localPeerId(accountId:raw)!)==local)
     for ns in Int32(1)...Int32(7) {
-        let other=PeerId(namespace: ._internalFromInt32Value(ns),id: ._internalFromInt64Value(raw))
+        // SecretChat namespace uses signed Int32 IDs; a positive UInt32.max
+        // is not a valid round-tripping PeerId in that namespace.
+        let namespaceId: Int64 = ns == 3 ? 17 : raw
+        let other=PeerId(namespace: ._internalFromInt32Value(ns),id: ._internalFromInt64Value(namespaceId))
         assert(VisualGramCloudIdentity.accountId(localPeerId:other.toInt64())==nil)
     }
+}
+for signedId in [Int64(Int32.min),Int64(-1),Int64(0),Int64(1),Int64(Int32.max)] {
+    let secret=PeerId(namespace: ._internalFromInt32Value(3),id: ._internalFromInt64Value(signedId))
+    let packed=secret.toInt64()
+    assert(PeerId(packed)==secret)
+    assert(VisualGramCloudIdentity.accountId(localPeerId:packed)==nil)
 }
 for invalid in [Int64(-1),Int64(0),Int64(1) << 52] { assert(VisualGramCloudIdentity.localPeerId(accountId:invalid)==nil) }
 let rawA: Int64=7500000123,rawB: Int64=6300000321

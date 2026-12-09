@@ -57,6 +57,18 @@ jobs:
           ref: ${{ steps.sync_source.outputs.source_sha }}
           persist-credentials: false
 
+      - name: Preflight cloud identity and sync state machine
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          mkdir -p "$RUNNER_TEMP/sync-preflight/submodules/Postbox/Sources"
+          curl --fail --location --silent --show-error --retry 3 --connect-timeout 15 --max-time 60 \
+            "https://raw.githubusercontent.com/TelegramMessenger/Telegram-iOS/4334a025cfdfcbf10ed5d98d5f07914797e7c19f/submodules/Postbox/Sources/Peer.swift" \
+            -o "$RUNNER_TEMP/sync-preflight/submodules/Postbox/Sources/Peer.swift"
+          status=0
+          python3 scripts/test_native_cloud_identity.py "$RUNNER_TEMP/sync-preflight" || status=1
+          python3 scripts/test_native_account_sync_state.py || status=1
+          exit "$status"
+
       - name: Checkout pinned official Telegram
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
