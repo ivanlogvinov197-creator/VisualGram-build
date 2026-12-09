@@ -60,14 +60,23 @@ jobs:
       - name: Preflight cloud identity and sync state machine
         run: |
           sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
-          mkdir -p "$RUNNER_TEMP/sync-preflight/submodules/Postbox/Sources"
-          curl --fail --location --silent --show-error --retry 3 --connect-timeout 15 --max-time 60 \
-            "https://raw.githubusercontent.com/TelegramMessenger/Telegram-iOS/4334a025cfdfcbf10ed5d98d5f07914797e7c19f/submodules/Postbox/Sources/Peer.swift" \
-            -o "$RUNNER_TEMP/sync-preflight/submodules/Postbox/Sources/Peer.swift"
-          status=0
-          python3 scripts/test_native_cloud_identity.py "$RUNNER_TEMP/sync-preflight" || status=1
-          python3 scripts/test_native_account_sync_state.py || status=1
-          exit "$status"
+          preflight="$(mktemp -d "$RUNNER_TEMP/sync-preflight.XXXXXX")"
+          git -C "$preflight" init --quiet
+          git -C "$preflight" remote add origin https://github.com/TelegramMessenger/Telegram-iOS.git
+          git -C "$preflight" sparse-checkout init --no-cone
+          git -C "$preflight" sparse-checkout set --no-cone \
+            /submodules/Postbox/Sources/Peer.swift \
+            /submodules/SSignalKit/SwiftSignalKit/Source/ \
+            /submodules/TelegramCore/Sources/State/MessageCounterScreens.swift \
+            /submodules/TelegramCore/Tests/StateSync/MessageCounterScreensTests.swift \
+            /submodules/TelegramCore/Tests/StateSync/LeanSyncCoreHostTests.swift
+          git -C "$preflight" fetch --quiet --depth 1 --filter=blob:none origin 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+          git -C "$preflight" checkout --quiet --detach FETCH_HEAD
+          preflight_status=0
+          python3 scripts/test_native_cloud_identity.py "$preflight" || preflight_status=1
+          python3 scripts/test_native_account_sync_state.py || preflight_status=1
+          python3 scripts/test_native_message_counter_timing.py "$preflight" --repeat 3 || preflight_status=1
+          exit "$preflight_status"
 
       - name: Checkout pinned official Telegram
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

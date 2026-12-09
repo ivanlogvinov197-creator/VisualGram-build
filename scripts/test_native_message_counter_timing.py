@@ -44,7 +44,7 @@ def swift_fixture(root):
         return patched[start:patched.index('\n    }', start) + 6]
     wait_helper = extracted('    private func wait(_ seconds: Double)').replace('private func', 'func', 1)
     observed_helper = extracted('    private func waitForLog(').replace('private func', 'func', 1)
-    replay = '\n'.join('do { let actual = Harness(); actual.' + name + '() }' for name in test_names)
+    replay = '\n'.join('do { let actual = Harness(); activeScenario = "' + name + '"; activeRouteTrace = { [weak actual] in actual?.trace() ?? "released" }; diagnostic("BEGIN ' + name + '"); let before = assertionFailures; actual.' + name + '(); diagnostic("END ' + name + ' failures=\\(assertionFailures - before)"); activeRouteTrace = nil }' for name in test_names)
     try:
         apply_screen_timing_patch(patched)
     except ValueError:
@@ -70,14 +70,33 @@ import CoreFoundation
 import Dispatch
 struct MessageCounterKey: Hashable { let value: Int }
 var assertionFailures = 0
-func XCTAssertEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String = "") {
-    if actual != expected { assertionFailures += 1; print("ASSERTION FAILURE: \(message)") }
+var activeScenario = "fixture self-checks with intentional negative cases"
+var activeRouteTrace: (() -> String)?
+func diagnostic(_ message: String) {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
 }
-func XCTFail(_ message: String) { assertionFailures += 1; print(message) }
+func XCTAssertEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+    if actual != expected {
+        assertionFailures += 1
+        diagnostic("ASSERTION FAILURE scenario=\(activeScenario) line=\(line) expected=\(expected) actual=\(actual) message=\(message) trace=\(activeRouteTrace?() ?? "none")")
+    }
+}
+func XCTFail(_ message: String, file: StaticString = #filePath, line: UInt = #line) {
+    assertionFailures += 1
+    diagnostic("ASSERTION FAILURE scenario=\(activeScenario) line=\(line) message=\(message) trace=\(activeRouteTrace?() ?? "none")")
+}
 ''' + production + r'''
 final class Harness {
     let queue = Queue(name: "MessageCounterTimingFixture")
-    var routed: [(context: Int, keys: Set<MessageCounterKey>)] = []
+    let traceOrigin = ProcessInfo.processInfo.systemUptime
+    var routeTimes: [(Double, Double)] = []
+    var routed: [(context: Int, keys: Set<MessageCounterKey>)] = [] {
+        didSet {
+            if self.routed.count > oldValue.count {
+                self.routeTimes.append((ProcessInfo.processInfo.systemUptime, CFAbsoluteTimeGetCurrent()))
+            }
+        }
+    }
     var routeObserver: ((Int, Set<MessageCounterKey>) -> Void)?
     let hideDelay = 0.2
     let showDelay = 0.15
@@ -88,6 +107,17 @@ final class Harness {
 ''' + callback + r'''
     }
 ''' + helper.replace("private func shown(", "func shown(") + r'''
+    func trace() -> String {
+        var result = ""
+        self.queue.sync {
+            result = self.routed.enumerated().map { index, entry in
+                let stamp = index < self.routeTimes.count ? self.routeTimes[index] : (self.traceOrigin, 0)
+                let keys = entry.keys.map { $0 == self.a ? "a" : "b" }.sorted().joined(separator: ",")
+                return "t=\(stamp.0-self.traceOrigin),wall=\(stamp.1),context=\(entry.context),keys=\(keys)"
+            }.joined(separator: ";")
+        }
+        return result
+    }
     func entries() -> [(context: Int, keys: Set<MessageCounterKey>)] {
         var result: [(context: Int, keys: Set<MessageCounterKey>)] = []
         self.queue.sync { result = self.routed }
@@ -172,6 +202,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     parser.add_argument("--static-only", action="store_true", help="Validate extraction and strict anchors without Mac Swift")
+    parser.add_argument("--repeat", type=int, default=1, help="Run all scenarios repeatedly; any failed iteration fails the check")
     args = parser.parse_args()
     fixture = swift_fixture(args.root)
     if args.static_only:
@@ -184,4 +215,16 @@ if __name__ == "__main__":
         source.write_text(fixture, encoding="utf-8")
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-module-name", "SwiftSignalKit",
                         *map(str, sorted(kit.glob("*.swift"))), str(source), "-o", str(binary)], check=True)
-        subprocess.run([str(binary)], check=True, timeout=60)
+        if not 1 <= args.repeat <= 20:
+            raise ValueError("Repeat count must be between 1 and 20")
+        failures = []
+        for iteration in range(1, args.repeat + 1):
+            print(f"Timing replay {iteration}/{args.repeat}", flush=True)
+            try:
+                result = subprocess.run([str(binary)], check=False, timeout=60)
+                if result.returncode:
+                    failures.append(iteration)
+            except subprocess.TimeoutExpired:
+                failures.append(iteration)
+        if failures:
+            raise SystemExit("Timing replay failed in iterations: " + ", ".join(map(str, failures)))
