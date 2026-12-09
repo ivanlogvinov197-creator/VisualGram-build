@@ -1,6 +1,23 @@
 import Foundation
 import CryptoKit
 
+/// Cloud APIs use Telegram user IDs; local storage uses Postbox's packed PeerId.
+public enum VisualGramCloudIdentity {
+    public static func accountId(localPeerId: Int64) -> Int64? {
+        guard localPeerId > 0 else { return nil }
+        let packed = UInt64(localPeerId)
+        guard ((packed >> 32) & 7) == 0 else { return nil }
+        let raw = (packed & 0xffff_ffff) | ((packed >> 35) << 32)
+        guard raw > 0, raw < (1 << 52) else { return nil }
+        return Int64(raw)
+    }
+    public static func localPeerId(accountId: Int64) -> Int64? {
+        guard accountId > 0, accountId < (1 << 52) else { return nil }
+        let raw = UInt64(accountId)
+        return Int64((raw & 0xffff_ffff) | ((raw >> 32) << 35))
+    }
+}
+
 // Three-way merge: unchanged local fields accept the server; local edits/deletions
 // win concurrent edits. Stable-id arrays merge item by item, keeping remote additions.
 enum VisualGramCloudMerge {
@@ -73,6 +90,11 @@ public final class VisualGramCloudSync {
         var nextAttempt: TimeInterval = 0
         var generation = 0
         var pendingProfiles = Set<Int64>()
+        var publicBusy = false
+        var publicNextAttempt: TimeInterval = 0
+        var publicGeneration = 0
+        var publicWorkTicket = 0
+        var publicWork: DispatchWorkItem?
         var disabling = false
         init(authenticate: @escaping Authenticator) { self.authenticate = authenticate }
     }
@@ -94,10 +116,23 @@ public final class VisualGramCloudSync {
         get { self.defaults.object(forKey: "DuckGram.accountSync.enabled.v1") as? Bool ?? true }
         set {
             guard Thread.isMainThread else { DispatchQueue.main.async { self.enabled = newValue }; return }
+            let wasEnabled = self.enabled
             self.defaults.set(newValue, forKey: "DuckGram.accountSync.enabled.v1")
             self.pendingSave?.cancel()
             self.message = newValue ? "Синхронизация включена." : "Синхронизация выключена. Данные на устройстве сохранены."
-            for account in self.accounts.values { account.disabling = !newValue }
+            for (id, account) in self.accounts {
+                account.disabling = !newValue
+                account.publicGeneration &+= 1
+                account.publicBusy = false
+                account.publicWork?.cancel(); account.publicWork = nil
+                if newValue {
+                    account.publicNextAttempt = 0
+                    if !wasEnabled { account.token = nil; account.key = nil }
+                } else if account.token == nil {
+                    // Retain an old device-bound token solely for retrying server opt-out.
+                    account.token = self.defaults.string(forKey: "DuckGram.accountSync.deviceToken.v1.\(id)")
+                }
+            }
             self.notify(); self.synchronize(force: true)
         }
     }
@@ -128,6 +163,7 @@ public final class VisualGramCloudSync {
     public func register(accountId: Int64, authenticate: @escaping Authenticator) {
         if !Thread.isMainThread { DispatchQueue.main.async { self.register(accountId: accountId, authenticate: authenticate) }; return }
         guard accountId > 0 else { return }
+        self.accounts[accountId]?.publicWork?.cancel()
         self.accounts[accountId]?.generation &+= 1
         let account = Account(authenticate: authenticate)
         if !self.enabled {
@@ -139,13 +175,17 @@ public final class VisualGramCloudSync {
     }
     public func unregister(accountId: Int64) {
         if !Thread.isMainThread { DispatchQueue.main.async { self.unregister(accountId: accountId) }; return }
+        self.accounts[accountId]?.publicWork?.cancel()
         self.accounts[accountId]?.generation &+= 1; self.accounts.removeValue(forKey: accountId)
         self.outgoing.removeValue(forKey: accountId)
     }
     public func observeProfile(accountId: Int64, peerId: Int64) {
         DispatchQueue.main.async {
-            guard self.enabled, peerId > 0, peerId != accountId, let account = self.accounts[accountId], account.pendingProfiles.count < 100 else { return }
+            guard self.enabled, peerId > 0, peerId != accountId, let account = self.accounts[accountId],
+                  account.pendingProfiles.count < 100 || account.pendingProfiles.contains(peerId) else { return }
             account.pendingProfiles.insert(peerId)
+            if account.token == nil { self.synchronize() }
+            else { self.schedulePublicRead(accountId, account, after: 0.1) }
         }
     }
     func queueGift(accountId: Int64, recipient: Int64, id: String, gift: [String: Any]) {
@@ -160,8 +200,13 @@ public final class VisualGramCloudSync {
     public func synchronize(force: Bool = false) {
         if !Thread.isMainThread { DispatchQueue.main.async { self.synchronize(force: force) }; return }
         guard VisualGramActivation.shared.isForegroundForCloud else { return }
-        for (id, account) in self.accounts where !account.busy {
+        for (id, account) in self.accounts {
+            if self.enabled { self.readPublicProfiles(id, account) }
+            guard !account.busy else { continue }
             if !self.enabled {
+                if account.disabling && account.token == nil {
+                    account.token = self.defaults.string(forKey: "DuckGram.accountSync.deviceToken.v1.\(id)")
+                }
                 guard account.disabling, let token = account.token else { continue }
                 account.busy = true
                 self.request(id, account, "disable", ["account_token": token]) { result in
@@ -169,6 +214,11 @@ public final class VisualGramCloudSync {
                     if case .success = result {
                         account.disabling = false; account.token = nil; account.key = nil
                         self.defaults.removeObject(forKey: "DuckGram.accountSync.deviceToken.v1.\(id)")
+                    }
+                    if self.enabled {
+                        // Finish the old disable request before fresh auth can re-enable it.
+                        account.token = nil; account.key = nil
+                        self.synchronize(force: true)
                     }
                 }
                 continue
@@ -178,6 +228,10 @@ public final class VisualGramCloudSync {
             if account.token == nil { self.authenticate(id, account) } else { self.pull(id, account, retry: 0) }
         }
     }
+    private func requiresReauthentication(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.code == 401 || (error.code == 403 && error.userInfo["VisualGramServerError"] as? String == "sync_disabled")
+    }
     private func request(_ id: Int64, _ account: Account, _ path: String, _ body: [String: Any], completion: @escaping (Result<[String: Any], Error>) -> Void) {
         let generation = account.generation
         VisualGramActivation.shared.cloudRequest("/v2/cloud/account/" + path, body: body) { result in
@@ -186,6 +240,10 @@ public final class VisualGramCloudSync {
         }
     }
     private func authenticate(_ id: Int64, _ account: Account) {
+        // A late public reply from an old token must not clear a newly authenticated key.
+        account.publicGeneration &+= 1
+        account.publicBusy = false
+        account.publicWork?.cancel(); account.publicWork = nil
         self.request(id, account, "challenge", [:]) { result in
             guard self.enabled else { account.busy = false; self.synchronize(force: true); return }
             guard case let .success(object) = result, let nonce = object["nonce"] as? String else { self.finish(id, account, result: result); return }
@@ -206,6 +264,7 @@ public final class VisualGramCloudSync {
                         // This token is also bound to the hardware-proved device on the server.
                         self.defaults.set(token, forKey: "DuckGram.accountSync.deviceToken.v1.\(id)")
                         if !self.enabled { account.busy = false; account.disabling = true; self.synchronize(force: true); return }
+                        self.schedulePublicRead(id, account, after: 0)
                         VisualGramActivation.shared.refresh { error in
                             guard self.accounts[id] === account, generation == account.generation else { return }
                             if let error { self.finish(id, account, error: error) } else { self.pull(id, account, retry: 0) }
@@ -257,12 +316,12 @@ public final class VisualGramCloudSync {
                         let ids = (object["deliveries"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
                         self.afterPush(id, account, token: token, ack: ids)
                     } catch {
-                        if (error as NSError).code == 401 { account.token = nil; account.key = nil }
+                        if self.requiresReauthentication(error) { account.token = nil; account.key = nil }
                         self.finish(id, account, error: error.localizedDescription)
                     }
                 }
             } catch {
-                        if (error as NSError).code == 401 { account.token = nil; account.key = nil }
+                        if self.requiresReauthentication(error) { account.token = nil; account.key = nil }
                         self.finish(id, account, error: error.localizedDescription)
                     }
         }
@@ -285,20 +344,66 @@ public final class VisualGramCloudSync {
                 self.outgoing[id]?.removeFirst(); self.sendNextGift(id, account, token: token)
             }; return
         }
-        let peers = Array(account.pendingProfiles.prefix(100)); account.pendingProfiles.subtract(peers)
-        guard !peers.isEmpty else { self.finish(id, account); return }
+        self.finish(id, account)
+    }
+    private func schedulePublicRead(_ id: Int64, _ account: Account, after delay: TimeInterval) {
+        guard self.enabled, !account.pendingProfiles.isEmpty, account.publicWork == nil else { return }
+        let generation = account.generation, publicGeneration = account.publicGeneration
+        account.publicWorkTicket &+= 1
+        let ticket = account.publicWorkTicket
+        let work = DispatchWorkItem { [weak self, weak account] in
+            guard let self, let account, self.accounts[id] === account,
+                  account.generation == generation, account.publicGeneration == publicGeneration,
+                  account.publicWorkTicket == ticket else { return }
+            account.publicWork = nil
+            guard self.enabled else { return }
+            if account.token == nil { self.synchronize() }
+            else { self.readPublicProfiles(id, account) }
+        }
+        account.publicWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay), execute: work)
+    }
+    private func readPublicProfiles(_ id: Int64, _ account: Account) {
+        guard self.enabled, VisualGramActivation.shared.isForegroundForCloud,
+              !account.publicBusy, !account.pendingProfiles.isEmpty, let token = account.token else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= account.publicNextAttempt else {
+            self.schedulePublicRead(id, account, after: account.publicNextAttempt - now)
+            return
+        }
+        account.publicWork?.cancel(); account.publicWork = nil
+        account.publicWorkTicket &+= 1
+        let peers = Array(account.pendingProfiles.prefix(100))
+        // Keep in-flight peers in the bounded set until success, including across opt-out.
+        account.publicBusy = true
+        account.publicNextAttempt = now + 1
+        let publicGeneration = account.publicGeneration
         self.request(id, account, "public", ["account_token": token, "accounts": peers]) { result in
+            guard account.publicGeneration == publicGeneration else { return }
+            account.publicBusy = false
+            guard self.enabled else { return }
             if case let .success(object) = result, var profiles = object["profiles"] as? [String: Any] {
+                account.pendingProfiles.subtract(peers)
                 for peer in peers where profiles[String(peer)] == nil { profiles[String(peer)] = NSNull() }
-                if self.enabled { self.installPublic?(id, profiles) }
+                self.installPublic?(id, profiles)
+                if !account.pendingProfiles.isEmpty { self.schedulePublicRead(id, account, after: 1) }
+            } else {
+                account.publicNextAttempt = ProcessInfo.processInfo.systemUptime + 20
+                if case let .failure(error) = result {
+                    if self.requiresReauthentication(error) {
+                        account.token = nil; account.key = nil
+                        account.nextAttempt = max(account.nextAttempt, account.publicNextAttempt)
+                    }
+                    self.message = error.localizedDescription
+                    self.notify()
+                }
+                self.schedulePublicRead(id, account, after: 20)
             }
-            else { account.pendingProfiles.formUnion(peers) }
-            self.finish(id, account, result: result)
         }
     }
     private func finish(_ id: Int64, _ account: Account, result: Result<[String: Any], Error>) {
         if case let .failure(error) = result {
-            if (error as NSError).code == 401 { account.token = nil; account.key = nil }
+            if self.requiresReauthentication(error) { account.token = nil; account.key = nil }
             self.finish(id, account, error: error.localizedDescription)
         } else { self.finish(id, account) }
     }

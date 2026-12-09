@@ -31,10 +31,10 @@ private enum VisualGramGuide {
         Введи @юзернейм или ID человека, чей профиль хочешь оформить в этом клиенте. Все следующие изменения применяются к выбранному профилю. Чтобы вернуться к своему, открой выбор профиля, очисти поле и сохрани.
 
         «Активация»
-        Здесь виден срок временного доступа. Пробный код на 24 часа выдаётся в @duckkgrambot один раз на Telegram-аккаунт и устройство. Отсчёт начинается при вводе кода.
+        Срок доступа показан в приложении; повторный код не продлевает пробный период.
 
-        «Синхронизация и восстановление»
-        Подключи каждое устройство через бота, сверь код и подтверди привязку. Используй один Telegram-аккаунт бота. Не удаляй приложение до первого успешного сохранения на сервере. После переустановки подключи устройство снова, чтобы восстановить данные.
+        «Синхронизация»
+        Оформление сохраняется автоматически и отдельно для каждого Telegram-аккаунта. На другом устройстве войди в тот же аккаунт и включи синхронизацию. Не удаляй приложение до первого успешного сохранения на сервере. Переключатель синхронизации находится внизу меню.
 
         Что видят другие
         Меню визуала работает в демонстрационном режиме. Созданные здесь подарки, балансы, операции и изменения профилей видны в этом клиенте. Они не создают настоящие покупки, переводы, владение NFT или Premium на серверах Telegram. Настоящие платежи Telegram — отдельные действия.
@@ -310,31 +310,35 @@ private final class VisualGramAppearanceActions {
         let activation = VisualGramActivation.shared
         let alert = UIAlertController(title: "Активация", message: activation.statusText, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel))
-        let enterCode = UIAlertAction(title: "Ввести код", style: .default, handler: { [weak self] _ in
-            guard let self = self else { return }
-            let input = UIAlertController(title: "Код активации", message: nil, preferredStyle: .alert)
-            input.addTextField { field in
-                field.placeholder = "Вставьте код"
-                field.autocapitalizationType = .allCharacters
-                field.autocorrectionType = .no
-                field.spellCheckingType = .no
-            }
-            input.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-            input.addAction(UIAlertAction(title: "Активировать", style: .default, handler: { [weak self, weak input] _ in
-                guard let code = input?.textFields?.first?.text, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { self?.message("Введите код активации."); return }
-                activation.refresh(code: code) { [weak self] error in self?.message(error ?? activation.statusText) }
-            }))
-            self.presentNative(input)
-        })
-        alert.addAction(enterCode)
-        if !activation.hasAccess { alert.preferredAction = enterCode }
+        if !activation.isPaidAccess {
+            let enterCode = UIAlertAction(title: "Ввести код", style: .default, handler: { [weak self] _ in
+                guard let self = self else { return }
+                let input = UIAlertController(title: "Код активации", message: nil, preferredStyle: .alert)
+                input.addTextField { field in
+                    field.placeholder = "Вставьте код"
+                    field.autocapitalizationType = .allCharacters
+                    field.autocorrectionType = .no
+                    field.spellCheckingType = .no
+                }
+                input.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+                input.addAction(UIAlertAction(title: "Активировать", style: .default, handler: { [weak self, weak input] _ in
+                    guard let code = input?.textFields?.first?.text, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { self?.message("Введите код активации."); return }
+                    activation.refresh(code: code) { [weak self] error in self?.message(error ?? activation.statusText) }
+                }))
+                self.presentNative(input)
+            })
+            alert.addAction(enterCode)
+            if !activation.hasAccess { alert.preferredAction = enterCode }
+        }
         alert.addAction(UIAlertAction(title: "Проверить", style: .default, handler: { [weak self] _ in
             activation.refresh { [weak self] error in self?.message(error ?? activation.statusText) }
         }))
-        alert.addAction(UIAlertAction(title: "Получить пробный доступ", style: .default, handler: { [weak self] _ in
-            guard let self, let controller = self.controller else { return }
-            self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: "https://t.me/duckkgrambot", forceExternal: false, presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
-        }))
+        if !activation.isPaidAccess {
+            alert.addAction(UIAlertAction(title: "Получить пробный доступ", style: .default, handler: { [weak self] _ in
+                guard let self, let controller = self.controller else { return }
+                self.context.sharedContext.openExternalUrl(context: self.context, urlContext: .generic, url: "https://t.me/duckkgrambot", forceExternal: false, presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
+            }))
+        }
         self.presentNative(alert)
     }
 
@@ -515,7 +519,8 @@ private final class VisualGramAppearanceActions {
     private func resolvePerson(_ input: String, completion: @escaping (EnginePeer?) -> Void) {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if let raw = Int64(value), raw > 0 {
-            self.disposables.add((self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: EnginePeer.Id(raw))) |> deliverOnMainQueue).start(next: { peer in
+            guard let packed = VisualGramCloudIdentity.localPeerId(accountId: raw) else { completion(nil); return }
+            self.disposables.add((self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: EnginePeer.Id(packed))) |> deliverOnMainQueue).start(next: { peer in
                 if let peer, case .user = peer { completion(peer) } else { completion(nil) }
             }))
         } else {
@@ -547,7 +552,7 @@ private final class VisualGramAppearanceActions {
     }
 
     private func selectTarget() {
-        self.form(title: "Чей профиль оформить", fields: [("@юзернейм или ID (пусто — мой профиль)", self.targetPeerId == self.context.account.peerId ? "" : String(self.targetPeerId.toInt64()))]) { [weak self] texts in
+        self.form(title: "Чей профиль оформить", fields: [("@юзернейм или ID (пусто — мой профиль)", self.targetPeerId == self.context.account.peerId ? "" : (VisualGramCloudIdentity.accountId(localPeerId: self.targetPeerId.toInt64()).map { String($0) } ?? ""))]) { [weak self] texts in
             guard let self, let input = texts.first else { return }
             if input.isEmpty {
                 self.targetPeerId = self.context.account.peerId; self.targetTitle = "Мой профиль"
@@ -1335,8 +1340,8 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
         }
         let hasAccess = VisualGramActivation.shared.hasAccess
         let paidAccess = VisualGramActivation.shared.isPaidAccess
-        if !paidAccess && (activeSection == -1 || !hasAccess) { add(1000, hasAccess ? -2 : 0, "Активация", .button(VisualGramActivation.shared.statusText)) }
-        if activeSection == -1 { add(9914, 0, "Синхронизация и восстановление", .button("")) }
+        if activeSection == -1 || !hasAccess { add(1000, hasAccess ? -2 : 0, "Активация", .button(VisualGramActivation.shared.statusText)) }
+        if activeSection == -1 { add(9914, 0, "Синхронизация", .button("")) }
         if hasAccess {
         add(7, -1, "Выбор профиля", .button(actions.targetTitle))
         if activeSection == -1 {
@@ -1367,7 +1372,7 @@ func visualGramAppearanceController(context: AccountContext) -> ViewController {
                 add(23, 1, "Отправить NFT", .button("")); add(22, 1, "Отправить обычный подарок", .button(""))
                 add(27, 2, "Мои подарки", .button("")); add(26, 2, "История операций", .button(""))
             case 3:
-                add(9914, 0, "Синхронизация и восстановление", .button(""))
+                add(9914, 0, "Синхронизация", .button(""))
                 add(9911, 0, "Режим призрака", .toggle(VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId).ghostMode ?? false))
             default:
                 add(30, 0, "Баланс звёзд", .button(value.stars.map(String.init) ?? "Настоящий баланс"))

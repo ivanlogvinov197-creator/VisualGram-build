@@ -18,6 +18,16 @@ def verify(root):
         raise AssertionError('Usage analytics must be removed')
     if 'add(9917, 97, "Синхронизация"' not in native or 'if !paidAccess {' not in native:
         raise AssertionError('Missing sync toggle or paid access menu gate')
+    if 'Синхронизация и восстановление' in native:
+        raise AssertionError('Use the short synchronization title consistently')
+    activation_entry='if activeSection == -1 || !hasAccess { add(1000,'
+    if activation_entry not in native:
+        raise AssertionError('Activation must remain accessible to paid users')
+    activation=native[native.index('    func openActivation() {'):native.index('    func form(')]
+    if activation.count('if !activation.isPaidAccess {')!=2:
+        raise AssertionError('Paid activation dialog must hide code-entry and trial acquisition prompts')
+    if 'VisualGramCloudIdentity.localPeerId(accountId: raw)' not in native:
+        raise AssertionError('Numeric profile selection must convert real Telegram IDs to local PeerId')
     for bot in ['@duckkgrambot','@duckgrampaybot']:
         if bot not in native:raise AssertionError('Missing official bot '+bot)
     print('PASS: installed onboarding, three-second close guard, permanent menu completion and sync/paid access routing')

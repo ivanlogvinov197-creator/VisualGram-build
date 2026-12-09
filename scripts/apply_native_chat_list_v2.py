@@ -49,3 +49,24 @@ def apply_chat_list_v2(root):
     replace(page, "combineLatest(queue: self.queue, views, hideArchivedFolderByDefault,", "combineLatest(queue: self.queue, viewsAndPreviews, hideArchivedFolderByDefault,")
     replace(page, "            let (update, request) = viewAndRequest\n", "            let ((update, request), localPreviews) = viewAndRequest\n")
     replace(page, "accountPeerId: accountPeerId, isMainTab: isMainTab)\n", "accountPeerId: accountPeerId, isMainTab: isMainTab, localPreviews: localPreviews, includeLocalOnlyChats: (viewFilter == nil || viewFilter == .allChats) && location == .chatList(groupId: .root) && !isSideList && !request.unreadOnly)\n")
+
+    # Both native 13.5 and legacy headers must follow the visual status signal.
+    # Explicitly clearing a visual status means no icon, including no Premium fallback.
+    for relative in [
+        "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2HeaderModel.swift",
+        "submodules/ChatListUI/Sources/ChatListController.swift",
+    ]:
+        header = root / relative
+        replace(header, """            peerStatus = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+            |> map { peer -> NetworkStatusTitle.Status? in
+""", """            peerStatus = combineLatest(context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)), VisualGramLocalAppearance.shared.changes)
+            |> map { peer, _ -> NetworkStatusTitle.Status? in
+                // DuckGram: the own visual status overrides the server status, including nil.
+                let local = VisualGramLocalAppearance.shared.appearance(accountId: context.account.peerId)
+                if local.enabled, local.overridesEmojiStatus {
+                    if let status = local.emojiStatus, status.expirationDate.map({ $0 > Int32(Date().timeIntervalSince1970) }) ?? true {
+                        return .emoji(status)
+                    }
+                    return nil
+                }
+""")

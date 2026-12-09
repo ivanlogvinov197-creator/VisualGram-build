@@ -3,6 +3,10 @@ from pathlib import Path
 import subprocess,tempfile,sys
 ROOT=Path(__file__).resolve().parents[1]
 
+def identity_source():
+    value=(ROOT/'native/VisualGramCloudSync.swift').read_text(encoding='utf-8')
+    return value[value.index('public enum VisualGramCloudIdentity {'):value.index('// Three-way merge:')]
+
 def source():
     value=(ROOT/'native/VisualGramAccountSync.swift').read_text(encoding='utf-8')
     helper=value[value.index('enum VisualGramWebAppProof {'):value.index('/// One authenticated Telegram session')]
@@ -37,7 +41,8 @@ def verify(root):
     for token in ['private var visualGramAccountSync: VisualGramAccountSync?', 'self.visualGramAccountSync = VisualGramAccountSync(context: self)', 'self.visualGramAccountSync?.stop()']:
         assert account.count(token)==1, token
     bridge=(ROOT/'native/VisualGramAccountSync.swift').read_text(encoding='utf-8')
-    assert 'self.accountId = context.account.peerId.toInt64()' in bridge
+    assert 'VisualGramCloudIdentity.accountId(localPeerId: context.account.peerId.toInt64())' in bridge
+    assert 'self.accountId = accountId' in bridge
     assert 'register(accountId: self.accountId, authenticate:' in bridge
     assert 'unregister(accountId: self.accountId)' in bridge
     assert 'context.engine.messages.requestMainWebView(' in bridge

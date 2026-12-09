@@ -1,3 +1,4 @@
+from test_native_account_sync import identity_source
 """Run the actual scheduling/migration Swift code with isolated engine dependencies."""
 from pathlib import Path
 import subprocess
@@ -25,7 +26,7 @@ def source():
     paid_message = paid_stars[paid_stars.index("struct VisualGramPaidChatMessage:"):paid_stars.index("public enum VisualGramStarsSpendResult:")]
     channels = (root / "native/VisualGramChannels.swift").read_text(encoding="utf-8")
     channel_model = channels[channels.index("public struct VisualGramChannelProperties:"):channels.index("/// Channel copies live")]
-    return ENGINE_STUBS + STUBS + gift_model + model + paid_message + channel_model + appearance_model + collection_model + STORE + migration + dispatch + access + reset + "}\npublic extension VisualGramLocalAppearance {\n" + collection_support + methods + collection_methods + CHECKS + COLLECTION_CHECKS
+    return identity_source() + ENGINE_STUBS + STUBS + gift_model + model + paid_message + channel_model + appearance_model + collection_model + STORE + migration + dispatch + access + reset + "}\npublic extension VisualGramLocalAppearance {\n" + collection_support + methods + collection_methods + CHECKS + COLLECTION_CHECKS
 
 
 STUBS = r'''

@@ -39,9 +39,10 @@ final class VisualGramAccountSync {
     private var generation: UInt64 = 0
     private var stopped = false
 
-    init(context: AccountContext) {
+    init?(context: AccountContext) {
+        guard let accountId = VisualGramCloudIdentity.accountId(localPeerId: context.account.peerId.toInt64()) else { return nil }
         self.context = context
-        self.accountId = context.account.peerId.toInt64()
+        self.accountId = accountId
         VisualGramCloudSync.shared.register(accountId: self.accountId, authenticate: { [weak self] nonce, completion in
             guard let self else { completion(nil); return }
             self.authenticate(nonce: nonce, completion: completion)

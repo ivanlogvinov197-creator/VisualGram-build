@@ -122,6 +122,69 @@ print("PASS actual installed preview selection: old remote chat promotion, pins,
 '''
 
 
+def header_status_fixture(root):
+    paths = [root / "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2HeaderModel.swift",
+             root / "submodules/ChatListUI/Sources/ChatListController.swift"]
+    bodies=[]
+    marker="            |> map { peer, _ -> NetworkStatusTitle.Status? in\n"
+    for path in paths:
+        text=path.read_text(encoding="utf-8")
+        start=text.index(marker)+len(marker)
+        end=text.index("            }\n            |> distinctUntilChanged",start)
+        prefix=text[text.rfind("        let peerStatus:",0,start):start]
+        if "combineLatest(context.engine.data.subscribe(" not in prefix or "VisualGramLocalAppearance.shared.changes)" not in prefix:
+            raise AssertionError("Chat header must react to both Telegram and local status changes: "+path.name)
+        bodies.append(text[start:end])
+    if bodies[0]!=bodies[1]:raise AssertionError("Native and legacy chat headers disagree on own visual status")
+    return r"""import Foundation
+struct PeerEmojiStatus: Equatable {
+    enum Content: Equatable { case emoji(Int64), collectible(Int64) }
+    let content: Content
+    let expirationDate: Int32?
+}
+struct User { let emojiStatus: PeerEmojiStatus?; let isPremium: Bool }
+enum EnginePeer { case user(User), other }
+struct NetworkStatusTitle { enum Status: Equatable { case emoji(PeerEmojiStatus), premium } }
+struct Appearance { var enabled=false; var overridesEmojiStatus=false; var emojiStatus: PeerEmojiStatus? }
+final class VisualGramLocalAppearance {
+    static let shared=VisualGramLocalAppearance()
+    var value=Appearance()
+    func appearance(accountId: Int) -> Appearance { value }
+}
+struct Account { let peerId=1 }
+struct Context { let account=Account() }
+func selected(_ peer: EnginePeer?, _ appearance: Appearance) -> NetworkStatusTitle.Status? {
+    VisualGramLocalAppearance.shared.value=appearance
+    let context=Context()
+"""+bodies[0]+r"""
+}
+let serverStatus=PeerEmojiStatus(content:.emoji(1),expirationDate:nil)
+let localStatus=PeerEmojiStatus(content:.emoji(2),expirationDate:nil)
+let collectible=PeerEmojiStatus(content:.collectible(3),expirationDate:nil)
+let server=EnginePeer.user(User(emojiStatus:serverStatus,isPremium:true))
+var local=Appearance()
+assert(selected(server,local) == .emoji(serverStatus))
+local.enabled=true
+assert(selected(server,local) == .emoji(serverStatus))
+local.overridesEmojiStatus=true;local.emojiStatus=localStatus
+assert(selected(server,local) == .emoji(localStatus))
+local.emojiStatus=collectible
+assert(selected(server,local) == .emoji(collectible))
+local.emojiStatus=nil
+assert(selected(server,local)==nil,"Cleared visual status must not fall back to real emoji or Premium")
+let premium=EnginePeer.user(User(emojiStatus:nil,isPremium:true))
+assert(selected(premium,local)==nil)
+local.emojiStatus=PeerEmojiStatus(content:.emoji(9),expirationDate:Int32(Date().timeIntervalSince1970)-1)
+assert(selected(server,local)==nil,"Expired visual status must remain cleared")
+local.enabled=false
+assert(selected(server,local) == .emoji(serverStatus))
+assert(selected(premium,local) == .premium)
+assert(selected(.other,local)==nil)
+assert(selected(nil,local)==nil)
+print("PASS native+legacy chat header visual emoji/NFT/clear/expiry, stock fallback and reactive source wiring")
+"""
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
@@ -133,3 +196,8 @@ if __name__ == "__main__":
         source.write_text(fixture(args.root), encoding="utf-8")
         subprocess.run(["xcrun", "swiftc", "-warnings-as-errors", str(source), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
+        status_source = Path(folder) / "header-status.swift"
+        status_binary = Path(folder) / "header-status"
+        status_source.write_text(header_status_fixture(args.root), encoding="utf-8")
+        subprocess.run(["xcrun", "swiftc", "-warnings-as-errors", str(status_source), "-o", str(status_binary)], check=True)
+        subprocess.run([str(status_binary)], check=True)

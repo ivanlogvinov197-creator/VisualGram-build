@@ -1,3 +1,4 @@
+from test_native_account_sync import identity_source
 """Compile the production channel model and shared appearance transaction."""
 from pathlib import Path
 import subprocess
@@ -18,7 +19,7 @@ def source():
     imports = (native / "VisualGramCollectionImport.swift").read_text(encoding="utf-8")
     start = imports.index("    public static func username(")
     username = imports[start:imports.index("\n    }", start) + 6]
-    return (STUBS.replace("__CHANNEL_FIELD__", field) + read + transaction + "}\n" + model +
+    return (identity_source() + STUBS.replace("__CHANNEL_FIELD__", field) + read + transaction + "}\n" + model +
             "\nenum VisualGramCollectionImport {\n" + username + "\n}\n" + query + CHECKS)
 
 

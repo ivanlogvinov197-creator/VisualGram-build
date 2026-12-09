@@ -120,6 +120,7 @@ jobs:
           python3 scripts/test_native_cloud_sync.py
           python3 scripts/test_native_onboarding.py telegram-native
           python3 scripts/test_native_account_sync.py telegram-native
+          python3 scripts/test_native_cloud_identity.py telegram-native
           python3 scripts/test_native_account_sync_state.py
           python3 scripts/test_native_market_craft.py telegram-native
           python3 scripts/test_native_authorization.py telegram-native
@@ -264,6 +265,7 @@ jobs:
           python3 scripts/test_native_cloud_sync.py
           python3 scripts/test_native_onboarding.py telegram-native
           python3 scripts/test_native_account_sync.py telegram-native
+          python3 scripts/test_native_cloud_identity.py telegram-native
           python3 scripts/test_native_account_sync_state.py
           python3 scripts/test_native_market_craft.py telegram-native
           python3 scripts/test_native_authorization.py telegram-native

@@ -333,7 +333,7 @@ public final class VisualGramActivation {
                     case "too_many_requests": text = "Слишком много попыток. Повторите через минуту."
                     default: text = "Не удалось проверить доступ. Повторите позже."
                     }
-                    result = .failure(NSError(domain:"VisualGramActivation",code:response.statusCode,userInfo:[NSLocalizedDescriptionKey:text]))
+                    result = .failure(NSError(domain:"VisualGramActivation",code:response.statusCode,userInfo:[NSLocalizedDescriptionKey:text, "VisualGramServerError":code]))
                 }
             } else { result = .failure(self.failure()) }
             DispatchQueue.main.async { completion(result) }

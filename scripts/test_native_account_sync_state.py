@@ -38,6 +38,17 @@ final class VisualGramActivation {
     var held:[(Int64,()->Void)]=[]
     var conflictOnce=Set<Int64>()
     var unauthorizedOnce=Set<Int64>()
+    var failedPush=Set<Int64>()
+    var failedGift=Set<Int64>()
+    var publicProfiles:[String:Any]=[:]
+    var publicFailures:[Int64:Int]=[:]
+    var heldPublicIds=Set<Int64>()
+    var heldPublic:[(Int64,()->Void)]=[]
+    var failedDisable=Set<Int64>()
+    var heldDisableIds=Set<Int64>()
+    var heldDisable:[(Int64,()->Void)]=[]
+    var syncDisabledOnce=Set<Int64>()
+    var forbiddenOnce=Set<Int64>()
     func refresh(_ completion:@escaping(String?)->Void) { completion(nil) }
     func cloudRequest(_ path:String,body:[String:Any],completion:@escaping(Result<[String:Any],Error>)->Void) {
         let short=String(path.split(separator:"/").last!)
@@ -49,6 +60,8 @@ final class VisualGramActivation {
         case "pull":
             // account tokens are opaque strings; fixture token IDs ignore trailing padding.
             let response={ [self] in
+                if syncDisabledOnce.remove(id) != nil { completion(.failure(NSError(domain:"HTTP",code:403,userInfo:["VisualGramServerError":"sync_disabled"])));return }
+                if forbiddenOnce.remove(id) != nil { completion(.failure(NSError(domain:"HTTP",code:403,userInfo:["VisualGramServerError":"device_revoked"])));return }
                 if unauthorizedOnce.remove(id) != nil { completion(.failure(NSError(domain:"HTTP",code:401)));return }
                 var result:[String:Any]=["revision":revisions[id] ?? 0,"deliveries":deliveries[id] ?? []]
                 if let data=remote[id] { result["ciphertext"]=encrypt(data,id:id) }
@@ -56,11 +69,32 @@ final class VisualGramActivation {
             }
             if heldIds.contains(id) { held.append((id,response)) } else { response() }
         case "push":
+            if failedPush.contains(id) { completion(.failure(NSError(domain:"HTTP",code:503)));return }
             if conflictOnce.remove(id) != nil { completion(.success(["conflict":true,"revision":revisions[id] ?? 0]));return }
             let next=(revisions[id] ?? 0)+1
             remote[id]=decrypt(body["ciphertext"] as! String,id:id);revisions[id]=next
             completion(.success(["revision":next]))
-        case "public":completion(.success(["profiles":[String:Any]()]))
+        case "public":
+            let peers=body["accounts"] as? [Int64] ?? []
+            let profiles=publicProfiles.filter { peers.contains(Int64($0.key) ?? 0) }
+            let failure=publicFailures[id]
+            let response={
+                if let failure {
+                    let info:[String:Any]? = failure == 403 ? ["VisualGramServerError":"sync_disabled"] : nil
+                    completion(.failure(NSError(domain:"HTTP",code:failure,userInfo:info)))
+                }
+                else { completion(.success(["profiles":profiles])) }
+            }
+            if heldPublicIds.contains(id) { heldPublic.append((id,response)) } else { response() }
+        case "disable":
+            let response={ [self] in
+                if failedDisable.contains(id) { completion(.failure(NSError(domain:"HTTP",code:503))) }
+                else { completion(.success(["disabled":true])) }
+            }
+            if heldDisableIds.contains(id) { heldDisable.append((id,response)) } else { response() }
+        case "gift":
+            if failedGift.contains(id) { completion(.failure(NSError(domain:"HTTP",code:503))) }
+            else { completion(.success(["ok":true])) }
         default:completion(.success(["ok":true]))
         }
     }
@@ -191,8 +225,156 @@ wait("queued gift sent") {sent.contains(giftId)}
 assert(count("gift",140)==1)
 assert((api.requests.first{$0.path=="gift" && $0.id==140}!.body["recipient"] as? Int64)==141)
 sync.unregister(accountId:140)
+// Public reads must not depend on a successful own snapshot upload.
+let largeViewer:Int64=7500000123,largePeer:Int64=6300000321
+api.publicProfiles[String(largePeer)]=["enabled":true,"premium":true,"gifts":[]]
+api.failedPush.insert(largeViewer);register(largeViewer)
+wait("large-ID own push failed") {count("push",largeViewer)>0}
+let initialPublicCount=publicResults.count
+sync.observeProfile(accountId:largeViewer,peerId:largePeer)
+wait("public read proceeds after own push failure") {publicResults.count>initialPublicCount}
+assert(publicResults.last?[String(largePeer)] as? [String:Any] != nil)
+assert(count("public",largeViewer)==1 && api.remote[largeViewer]==nil)
+sync.unregister(accountId:largeViewer)
+// An undeliverable first outbox gift cannot block another user's profile.
+let giftBlockedViewer=largeViewer+17
+register(giftBlockedViewer)
+wait("gift-blocked viewer ready") {count("push",giftBlockedViewer)>0}
+api.failedGift.insert(giftBlockedViewer)
+let blockedGiftId="693A602E-3AE2-4A65-B792-C070F4B2FD26"
+sync.queueGift(accountId:giftBlockedViewer,recipient:largePeer,id:blockedGiftId,gift:["kind":"fixture"])
+wait("outbox failure reached endpoint") {count("gift",giftBlockedViewer)>0}
+let giftPublicCount=publicResults.count
+sync.observeProfile(accountId:giftBlockedViewer,peerId:largePeer)
+wait("public read proceeds despite unsent gift") {publicResults.count>giftPublicCount}
+assert(!sent.contains(blockedGiftId))
+assert((api.requests.last{$0.path=="public" && $0.id==giftBlockedViewer}!.body["accounts"] as? [Int64])==[largePeer])
+sync.unregister(accountId:giftBlockedViewer)
+// Failure retries are throttled even when manual sync and observations repeat.
+register(160);wait("public retry test ready") {count("push",160)>0}
+api.publicFailures[160]=503
+sync.observeProfile(accountId:160,peerId:largePeer)
+wait("first public read failed") {count("public",160)==1}
+for _ in 0..<20 {sync.observeProfile(accountId:160,peerId:largePeer);sync.synchronize(force:true)}
+RunLoop.main.run(until:Date().addingTimeInterval(0.2))
+assert(count("public",160)==1,"public failure busy-looped despite backoff")
+sync.unregister(accountId:160)
+// A public 401 invalidates only that account and requests fresh proof on retry.
+register(165);wait("public 401 viewer ready") {count("push",165)>0}
+api.publicFailures[165]=401
+sync.observeProfile(accountId:165,peerId:largePeer)
+wait("public 401 occurred") {count("public",165)==1}
+sync.synchronize(force:true)
+wait("public 401 reauthenticated viewer") {proofs[165]==2 && count("push",165)>1}
+sync.unregister(accountId:165)
+// Off/on invalidates an old public response even when enabled again at arrival.
+register(170);wait("public opt-out viewer ready") {count("push",170)>0}
+api.heldPublicIds.insert(170)
+sync.observeProfile(accountId:170,peerId:largePeer)
+wait("public response held") {api.heldPublic.contains{$0.0==170}}
+let oldPublic=api.heldPublic.removeFirst().1
+let beforeOptOut=publicResults.count
+sync.enabled=false;sync.enabled=true
+wait("public read restarted after opt-in") {api.heldPublic.contains{$0.0==170}}
+oldPublic()
+assert(publicResults.count==beforeOptOut,"pre-opt-out public response was applied after opt-in")
+for (_,done) in api.heldPublic {done()};api.heldPublic=[]
+assert(publicResults.count==beforeOptOut+1)
+sync.unregister(accountId:170)
+// Logging out also prevents a late public response from installing any profile.
+register(180);wait("public logout viewer ready") {count("push",180)>0}
+api.heldPublicIds.insert(180)
+sync.observeProfile(accountId:180,peerId:largePeer)
+wait("logout public response held") {api.heldPublic.contains{$0.0==180}}
+let beforeLogout=publicResults.count
+sync.unregister(accountId:180)
+for (_,done) in api.heldPublic {done()};api.heldPublic=[]
+assert(publicResults.count==beforeLogout)
+// Coalescing and the pending set bound every lookup to at most 100 peers.
+register(190);wait("public batch viewer ready") {count("push",190)>0}
+for peer in Int64(1000)..<Int64(1130) {sync.observeProfile(accountId:190,peerId:peer)}
+wait("bounded public batch delivered") {count("public",190)>0}
+let batches=api.requests.filter{$0.path=="public" && $0.id==190}
+assert(batches.count==1 && (batches[0].body["accounts"] as! [Int64]).count==100)
+sync.unregister(accountId:190)
+// Re-enable waits for an in-flight opt-out before obtaining fresh proof.
+register(200);wait("disable race viewer ready") {count("push",200)>0}
+api.heldDisableIds.insert(200)
+sync.enabled=false
+wait("disable in flight") {api.heldDisable.contains{$0.0==200}}
+sync.enabled=true
+RunLoop.main.run(until:Date().addingTimeInterval(0.05))
+assert(proofs[200]==1,"reauthentication raced an old pending disable")
+for (_,done) in api.heldDisable {done()};api.heldDisable=[]
+wait("reauthentication follows disable completion") {proofs[200]==2 && count("push",200)>1}
+sync.unregister(accountId:200)
+// A failed opt-out cannot leave the re-enabled account on a stale token.
+register(210);wait("failed disable viewer ready") {count("push",210)>0}
+api.failedDisable.insert(210)
+sync.enabled=false
+assert(count("disable",210)==1)
+sync.enabled=true
+wait("fresh proof after failed disable") {proofs[210]==2 && count("push",210)>1}
+sync.unregister(accountId:210)
+// Durable opt-out retries survive account recreation without authenticating while off.
+register(220);wait("durable opt-out viewer ready") {count("push",220)>0}
+api.failedDisable.insert(220);sync.enabled=false
+assert(count("disable",220)==1)
+sync.unregister(accountId:220);register(220)
+wait("stored device token retried opt-out") {count("disable",220)==2}
+assert(proofs[220]==1)
+api.failedDisable.remove(220);sync.synchronize(force:true)
+assert(count("disable",220)==3)
+sync.enabled=true
+wait("explicit opt-in authenticates after durable opt-out") {proofs[220]==2 && count("push",220)>1}
+sync.unregister(accountId:220)
+// A late private401 while off must not discard the durable token needed to hide the profile.
+register(225);wait("late401 opt-out viewer ready") {count("push",225)>0}
+api.heldIds.insert(225);sync.synchronize(force:true)
+wait("private pull held before opt-out") {api.held.contains{$0.0==225}}
+sync.enabled=false;api.unauthorizedOnce.insert(225)
+for (_,done) in api.held {done()};api.held=[]
+wait("durable token retained after late401") {count("disable",225)==1}
+assert(proofs[225]==1)
+sync.enabled=true
+wait("late401 opt-in obtains fresh proof") {proofs[225]==2}
+api.heldIds.remove(225)
+for (_,done) in api.held {done()};api.held=[]
+sync.unregister(accountId:225)
+// Recover only the specific server-disabled token condition, preserving other403 errors.
+register(230);wait("public403 viewer ready") {count("push",230)>0}
+api.publicFailures[230]=403;sync.observeProfile(accountId:230,peerId:largePeer)
+wait("public sync_disabled403 received") {count("public",230)==1}
+sync.synchronize(force:true)
+wait("public403 obtains fresh proof") {proofs[230]==2 && count("push",230)>1}
+sync.unregister(accountId:230)
+api.syncDisabledOnce.insert(240);register(240)
+wait("private sync_disabled403 received") {count("pull",240)==1}
+sync.synchronize(force:true)
+wait("private403 obtains fresh proof") {proofs[240]==2 && count("push",240)>0}
+sync.unregister(accountId:240)
+api.forbiddenOnce.insert(250);register(250)
+wait("non-session403 received") {count("pull",250)==1}
+sync.synchronize(force:true)
+wait("non-session403 did not reset identity") {count("push",250)>0}
+assert(proofs[250]==1)
+sync.unregister(accountId:250)
+// A delayed public401 from the previous token cannot erase a newly authenticated key.
+register(270);wait("old public token viewer ready") {count("push",270)>0}
+api.heldPublicIds.insert(270);api.publicFailures[270]=401
+sync.observeProfile(accountId:270,peerId:largePeer)
+wait("old public401 held") {api.heldPublic.contains{$0.0==270}}
+let oldTokenReply=api.heldPublic.removeFirst().1
+api.unauthorizedOnce.insert(270);sync.synchronize(force:true)
+wait("old private token rejected") {count("pull",270)>1}
+sync.synchronize(force:true)
+wait("new authenticated key installed") {proofs[270]==2 && count("push",270)>1}
+oldTokenReply();sync.synchronize(force:true)
+wait("new key survives old public401") {count("push",270)>2}
+assert(proofs[270]==2)
+sync.unregister(accountId:270)
 syncTestDefaults.removePersistentDomain(forName:suite)
-print("PASS real cloud state machine: two accounts, reinstall restore, wrong ID, opt-out, logout, persistence failure, delivery backup-before-ack, CAS retry and 401 reauthentication")
+print("PASS real cloud state machine: two accounts, reinstall restore, wrong ID, opt-out, logout, persistence failure, delivery backup-before-ack, CAS retry, 401 reauthentication and independent bounded public reads under push/gift failure, opt-out and logout")
 '''
 
 def main():
