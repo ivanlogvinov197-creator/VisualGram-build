@@ -5,7 +5,7 @@ import TelegramCore
 
 // Pure URL extraction is isolated so the exact percent-decoding contract is tested.
 enum VisualGramWebAppProof {
-    static func extract(from url: String) -> String? {
+    static func extract(from url: String, expectedNonce: String? = nil) -> String? {
         guard url.utf8.count <= 131072,
               let components = URLComponents(string: url),
               components.scheme?.lowercased() == "https",
@@ -18,6 +18,12 @@ enum VisualGramWebAppProof {
         let values = items.filter { $0.name == "tgWebAppData" }
         guard values.count == 1, let proof = values[0].value,
               !proof.isEmpty, proof.utf8.count <= 32768 else { return nil }
+        if let expectedNonce {
+            guard let signedQuery = URLComponents(string: "https://proof.invalid/?" + proof),
+                  let signedItems = signedQuery.queryItems else { return nil }
+            let nonces = signedItems.filter { $0.name == "start_param" }
+            guard nonces.count == 1, nonces[0].value == expectedNonce else { return nil }
+        }
         return proof
     }
 }
@@ -89,18 +95,16 @@ final class VisualGramAccountSync {
         |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self, !self.stopped, self.generation == generation, let context = self.context else { return }
             guard case let .result(peer) = result, let peer, case let .user(user) = peer, user.botInfo != nil else { self.finish(nil); return }
-            self.webDisposable.set((context.engine.messages.requestWebView(
+            self.webDisposable.set((context.engine.messages.requestMainWebView(
                 peerId: peer.id,
                 botId: peer.id,
-                url: "https://pay.duckgram.shop/sync-auth",
-                payload: nonce,
+                source: .inline(startParam: nonce),
                 themeParams: nil,
-                fromMenu: false,
-                replyToMessageId: nil,
-                threadId: nil
+                compact: false,
+                fullscreen: false
             ) |> take(1) |> deliverOnMainQueue).start(next: { [weak self] response in
                 guard let self, !self.stopped, self.generation == generation else { return }
-                self.finish(VisualGramWebAppProof.extract(from: response.url))
+                self.finish(VisualGramWebAppProof.extract(from: response.url, expectedNonce: nonce))
             }, error: { [weak self] _ in
                 guard let self, self.generation == generation else { return }
                 self.finish(nil)

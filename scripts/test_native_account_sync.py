@@ -13,6 +13,11 @@ func url(_ proof: String, host: String = "pay.duckgram.shop", path: String = "/s
 }
 let proof="auth_date=1796800000&start_param=abc_def-123&user=%7B%22id%22%3A123%7D&hash=abc%2Bdef"
 assert(VisualGramWebAppProof.extract(from:url(proof))==proof)
+assert(VisualGramWebAppProof.extract(from:url(proof),expectedNonce:"abc_def-123")==proof)
+assert(VisualGramWebAppProof.extract(from:url(proof),expectedNonce:"different")==nil)
+assert(VisualGramWebAppProof.extract(from:url("auth_date=1796800000&user=%7B%22id%22%3A123%7D&hash=signed"),expectedNonce:"abc_def-123")==nil)
+assert(VisualGramWebAppProof.extract(from:url(proof+"&start_param=abc_def-123"),expectedNonce:"abc_def-123")==nil)
+assert(VisualGramWebAppProof.extract(from:url(proof+"&start_param=different"),expectedNonce:"abc_def-123")==nil)
 assert(VisualGramWebAppProof.extract(from:url("a+b%20c&hash=xyz"))=="a+b%20c&hash=xyz")
 assert(VisualGramWebAppProof.extract(from:url(""))==nil)
 assert(VisualGramWebAppProof.extract(from:url(proof,host:"other.example"))==nil)
@@ -35,8 +40,10 @@ def verify(root):
     assert 'self.accountId = context.account.peerId.toInt64()' in bridge
     assert 'register(accountId: self.accountId, authenticate:' in bridge
     assert 'unregister(accountId: self.accountId)' in bridge
-    assert 'url: "https://pay.duckgram.shop/sync-auth"' in bridge
-    assert 'payload: nonce' in bridge and 'let generation = self.generation' in bridge
+    assert 'context.engine.messages.requestMainWebView(' in bridge
+    assert 'source: .inline(startParam: nonce)' in bridge and 'let generation = self.generation' in bridge
+    assert 'extract(from: response.url, expectedNonce: nonce)' in bridge
+    assert 'context.engine.messages.requestWebView(' not in bridge
     print('PASS every real AccountContext registers proof provider and unregisters on destruction')
 
 if __name__=='__main__':
