@@ -79,6 +79,7 @@ final class TestStore {
         deliveryAccount=account
         return ["gift":[:],"direction":"sent","date":gift.date,"text":gift.text,"counterpartyId":gift.counterpartyId ?? 0]
     }
+    @discardableResult
     func updateValues(recordOperations: Bool, _ change: (inout [String:VisualGramAppearance]) -> Void) -> Bool {
         guard allowWrite else {return false}
         var candidate=values;change(&candidate);values=candidate;return true
